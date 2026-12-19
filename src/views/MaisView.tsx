@@ -13,9 +13,14 @@ import {
   Wifi,
   MessageCircle,
   Calculator,
+  LogOut,
+  HelpCircle,
+  UserCheck,
 } from 'lucide-react';
 import { Safra } from '../types';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { useAuth } from '../contexts/AuthContext';
+import { SuporteModal } from '../components/SuporteModal';
 
 interface MaisViewProps {
   safraAtiva: Safra | null;
@@ -26,6 +31,7 @@ interface MaisViewProps {
   onAbrirOnboarding: () => void;
   onAbrirRelatorioWhatsapp: () => void;
   onAbrirCalculadoraLucros: () => void;
+  onAbrirPainelAdmin?: () => void;
 }
 
 export const MaisView: React.FC<MaisViewProps> = ({
@@ -37,11 +43,15 @@ export const MaisView: React.FC<MaisViewProps> = ({
   onAbrirOnboarding,
   onAbrirRelatorioWhatsapp,
   onAbrirCalculadoraLucros,
+  onAbrirPainelAdmin,
 }) => {
+  const { user, isAdmin, sair } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [feedback, setFeedback] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null);
   const [modalConfirmarApagar, setModalConfirmarApagar] = useState(false);
   const [modalSobre, setModalSobre] = useState(false);
+  const [modalSuporte, setModalSuporte] = useState(false);
+  const [modalConfirmarSair, setModalConfirmarSair] = useState(false);
 
   const handleArquivoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -99,6 +109,62 @@ export const MaisView: React.FC<MaisViewProps> = ({
 
       {/* PWA Install Card inside Settings */}
       <PWAInstallButton variant="card" />
+
+      {/* Minha Conta e Acesso */}
+      <div className="bg-[#20382A] rounded-3xl p-4 sm:p-5 shadow-sm border-2 border-[#354A37] space-y-3.5 text-[#F5F0E6]">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-[#14251C] border border-[#22C55E]/50 text-[#4ADE80] flex items-center justify-center shrink-0">
+              <UserCheck className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#D8CEB8]">
+                Minha Conta
+              </p>
+              <p className="font-bold text-[#F5F0E6] text-sm sm:text-base truncate">
+                {user?.email || 'Conectado'}
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-xl bg-[#22C55E]/20 border border-[#22C55E]/40 text-[#4ADE80] text-xs font-bold shrink-0">
+            Vitalício
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            id="btn-mais-ajuda-suporte"
+            type="button"
+            onClick={() => setModalSuporte(true)}
+            className="min-h-[48px] py-2.5 px-3 bg-[#14251C] hover:bg-[#354A37] text-[#F5F0E6] rounded-xl border border-[#354A37] font-bold text-sm flex items-center justify-center gap-2 transition"
+          >
+            <HelpCircle className="w-4 h-4 text-[#D9AD5B]" />
+            <span>Ajuda / Suporte</span>
+          </button>
+
+          <button
+            id="btn-mais-sair"
+            type="button"
+            onClick={() => setModalConfirmarSair(true)}
+            className="min-h-[48px] py-2.5 px-3 bg-[#14251C] hover:bg-[#DC4C4C]/20 text-[#F5F0E6] hover:text-[#EF4444] rounded-xl border border-[#354A37] hover:border-[#DC4C4C]/50 font-bold text-sm flex items-center justify-center gap-2 transition"
+          >
+            <LogOut className="w-4 h-4 text-[#C86F42]" />
+            <span>Sair da conta</span>
+          </button>
+        </div>
+
+        {isAdmin && onAbrirPainelAdmin && (
+          <button
+            id="btn-mais-painel-admin"
+            type="button"
+            onClick={onAbrirPainelAdmin}
+            className="w-full min-h-[50px] py-3 px-4 bg-[#D9AD5B] hover:bg-[#c99b48] text-[#14251C] rounded-2xl font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm transition"
+          >
+            <ShieldCheck className="w-5 h-5" />
+            <span>Painel do Administrador (Liberações)</span>
+          </button>
+        )}
+      </div>
 
       {/* Menu Options Group */}
       <div className="bg-[#20382A] rounded-3xl p-2.5 shadow-sm border border-[#354A37] divide-y divide-[#354A37] text-[#F5F0E6]">
@@ -397,6 +463,48 @@ export const MaisView: React.FC<MaisViewProps> = ({
           </div>
         </div>
       )}
+      {/* Modal Confirmar Sair */}
+      {modalConfirmarSair && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4">
+          <div className="w-full max-w-sm bg-[#20382A] rounded-3xl p-6 shadow-2xl border-2 border-[#354A37] text-center space-y-4 text-[#F5F0E6]">
+            <div className="w-14 h-14 rounded-2xl bg-[#14251C] border border-[#354A37] text-[#D9AD5B] flex items-center justify-center mx-auto">
+              <LogOut className="w-7 h-7" />
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-[#F5F0E6]">Sair da sua conta?</h3>
+              <p className="text-sm text-[#D8CEB8] mt-2 leading-relaxed">
+                Você voltará para a tela de entrada. Seus lançamentos salvos no aparelho continuam preservados.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setModalConfirmarSair(false)}
+                className="min-h-[50px] py-3 bg-[#14251C] text-[#F5F0E6] border border-[#354A37] rounded-xl font-bold text-base"
+              >
+                Cancelar
+              </button>
+              <button
+                id="btn-confirmar-sair-conta"
+                type="button"
+                onClick={() => {
+                  setModalConfirmarSair(false);
+                  void sair();
+                }}
+                className="min-h-[50px] py-3 bg-[#C86F42] hover:bg-[#b86134] text-[#F5F0E6] rounded-xl font-bold text-base"
+              >
+                Sim, sair
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SuporteModal
+        isOpen={modalSuporte}
+        onClose={() => setModalSuporte(false)}
+        emailUsuario={user?.email}
+      />
     </div>
   );
 };

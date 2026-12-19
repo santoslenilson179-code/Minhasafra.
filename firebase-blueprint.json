@@ -1,0 +1,442 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Registro de administrador autorizado por UID para gerenciar liberações comerciais do Minha Safra.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID do administrador no Firebase Auth.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "E-mail verificado do administrador.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na criação."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Liberacao": {
+      "title": "Liberacao",
+      "description": "Controle de acesso comercial por e-mail normalizado em minúsculas. Vitalício por padrão, salvo reembolso ou bloqueio.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "E-mail do comprador normalizado em minúsculas.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ativo", "pendente", "bloqueado", "reembolsado"],
+          "description": "Status atual da liberação de acesso."
+        },
+        "tipoAcesso": {
+          "type": "string",
+          "enum": ["vitalicio"],
+          "description": "Modalidade comercial do acesso."
+        },
+        "origem": {
+          "type": "string",
+          "enum": ["manual", "cakto"],
+          "description": "Origem da liberação: manual assistida ou checkout Cakto futuro."
+        },
+        "nomeCliente": {
+          "type": "string",
+          "description": "Nome opcional do comprador para identificação do administrador.",
+          "maxLength": 120
+        },
+        "observacao": {
+          "type": "string",
+          "description": "Motivo de liberação manual, reembolso ou bloqueio justificado.",
+          "maxLength": 300
+        },
+        "caktoOrderId": {
+          "type": "string",
+          "description": "Identificador opcional do pedido na Cakto para integração futura.",
+          "maxLength": 120
+        },
+        "liberadoPorUid": {
+          "type": "string",
+          "description": "UID do administrador responsável pela última alteração.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na última atualização."
+        }
+      },
+      "required": ["email", "status", "tipoAcesso", "origem", "liberadoPorUid", "createdAt", "updatedAt"]
+    },
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Perfil privado do produtor autenticado e estado de sincronização/migração.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID do usuário dono do perfil.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "E-mail verificado do produtor.",
+          "minLength": 5,
+          "maxLength": 254,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "nome": {
+          "type": "string",
+          "description": "Nome opcional de exibição do produtor.",
+          "maxLength": 120
+        },
+        "safraAtivaId": {
+          "type": "string",
+          "description": "ID da safra atualmente selecionada.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "onboardingConcluido": {
+          "type": "boolean",
+          "description": "Indica se o guia rápido inicial já foi concluído."
+        },
+        "migracaoLocalConcluida": {
+          "type": "boolean",
+          "description": "Indica se os dados antigos do aparelho já foram migrados."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na última atualização."
+        }
+      },
+      "required": ["uid", "email", "onboardingConcluido", "migracaoLocalConcluida", "createdAt", "updatedAt"]
+    },
+    "Safra": {
+      "title": "Safra",
+      "description": "Safra agrícola cadastrada pelo produtor.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Identificador único da safra.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "description": "UID do usuário proprietário.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nome": {
+          "type": "string",
+          "description": "Nome da safra.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "produtoPrincipal": {
+          "type": "string",
+          "description": "Cultura ou produto principal da safra.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "dataInicio": {
+          "type": "string",
+          "description": "Data de início no formato YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "ativa": {
+          "type": "boolean",
+          "description": "Indica se é a safra selecionada."
+        },
+        "originalCreatedAt": {
+          "type": "string",
+          "description": "Data original de criação preservada na migração local.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor na atualização."
+        }
+      },
+      "required": ["id", "uid", "nome", "produtoPrincipal", "dataInicio", "ativa", "createdAt", "updatedAt"]
+    },
+    "Gasto": {
+      "title": "Gasto",
+      "description": "Despesa registrada pelo produtor dentro de uma safra.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "safraId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoria": {
+          "type": "string",
+          "enum": [
+            "Funcionários / Diárias",
+            "Adubo",
+            "Defensivos",
+            "Combustível",
+            "Irrigação",
+            "Energia",
+            "Transporte",
+            "Embalagens",
+            "Manutenção",
+            "Máquinas",
+            "Outros"
+          ]
+        },
+        "descricao": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "valor": {
+          "type": "number",
+          "description": "Valor do gasto maior que zero."
+        },
+        "data": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "hora": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "originalCreatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "safraId", "categoria", "valor", "data", "createdAt", "updatedAt"]
+    },
+    "Venda": {
+      "title": "Venda",
+      "description": "Registro de venda de produção dentro de uma safra.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "safraId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "produto": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "quantidade": {
+          "type": "number"
+        },
+        "unidade": {
+          "type": "string",
+          "enum": ["kg", "caixa", "saca", "tonelada", "unidade"]
+        },
+        "precoUnitario": {
+          "type": "number"
+        },
+        "valorTotal": {
+          "type": "number"
+        },
+        "comprador": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "data": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "hora": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "originalCreatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "safraId", "produto", "quantidade", "unidade", "precoUnitario", "valorTotal", "data", "createdAt", "updatedAt"]
+    },
+    "Producao": {
+      "title": "Producao",
+      "description": "Registro de colheita ou produção dentro de uma safra.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "safraId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "produto": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "quantidade": {
+          "type": "number"
+        },
+        "unidade": {
+          "type": "string",
+          "enum": ["kg", "caixa", "saca", "tonelada", "unidade"]
+        },
+        "data": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "hora": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^\\d{2}:\\d{2}$"
+        },
+        "originalCreatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "safraId", "produto", "quantidade", "unidade", "data", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Lista de administradores identificados por UID com permissão para gerenciar liberações."
+    },
+    "/liberacoes/{emailNormalizado}": {
+      "schema": { "$ref": "#/entities/Liberacao" },
+      "description": "Controle de acesso comercial por e-mail em minúsculas. Cliente só consulta o próprio documento; listagem e escrita restritas ao admin."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/Usuario" },
+      "description": "Perfil privado do usuário autenticado e liberado."
+    },
+    "/users/{uid}/safras/{safraId}": {
+      "schema": { "$ref": "#/entities/Safra" },
+      "description": "Safras pertencentes exclusivamente ao usuário {uid}."
+    },
+    "/users/{uid}/gastos/{gastoId}": {
+      "schema": { "$ref": "#/entities/Gasto" },
+      "description": "Gastos pertencentes exclusivamente ao usuário {uid} e vinculados a uma safra existente."
+    },
+    "/users/{uid}/vendas/{vendaId}": {
+      "schema": { "$ref": "#/entities/Venda" },
+      "description": "Vendas pertencentes exclusivamente ao usuário {uid} e vinculadas a uma safra existente."
+    },
+    "/users/{uid}/producoes/{producaoId}": {
+      "schema": { "$ref": "#/entities/Producao" },
+      "description": "Colheitas/produções pertencentes exclusivamente ao usuário {uid} e vinculadas a uma safra existente."
+    }
+  }
+}

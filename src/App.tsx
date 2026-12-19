@@ -27,8 +27,54 @@ import { RegistrosView } from './views/RegistrosView';
 import { ResultadoView } from './views/ResultadoView';
 import { HistoricoView } from './views/HistoricoView';
 import { MaisView } from './views/MaisView';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { LoginView } from './views/LoginView';
+import { AcessoPendenteView } from './views/AcessoPendenteView';
+import { AdminLiberacoesView } from './views/AdminLiberacoesView';
+import { Sprout } from 'lucide-react';
 
-export default function App() {
+interface AppErrorBoundaryState {
+  hasError: boolean;
+}
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  AppErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): AppErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#14251C] text-[#F5F0E6] flex items-center justify-center p-4">
+          <div className="max-w-sm w-full bg-[#20382A] rounded-3xl p-6 border-2 border-[#354A37] text-center space-y-4">
+            <h2 className="text-xl font-bold text-[#F5F0E6]">Algo deu errado por aqui</h2>
+            <p className="text-sm text-[#D8CEB8]">
+              Toque abaixo para recarregar o aplicativo com segurança. Seus dados não foram apagados.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full min-h-[52px] py-3 bg-[#C86F42] text-[#F5F0E6] rounded-2xl font-bold text-base"
+            >
+              Recarregar aplicativo
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void }) {
   const [currentTab, setCurrentTab] = useState<TabType>('inicio');
   const [safras, setSafras] = useState<Safra[]>([]);
   const [safraAtivaId, setSafraAtivaId] = useState<string | null>(null);
@@ -318,6 +364,7 @@ export default function App() {
             onAbrirOnboarding={() => setModalOnboardingAberto(true)}
             onAbrirRelatorioWhatsapp={() => setModalWhatsappAberto(true)}
             onAbrirCalculadoraLucros={() => setModalCalculadoraAberto(true)}
+            onAbrirPainelAdmin={onAbrirPainelAdmin}
           />
         )}
       </main>
@@ -418,5 +465,56 @@ export default function App() {
         />
       )}
     </div>
+  );
+}
+
+function AppGate() {
+  const { user, authReady, isAdmin, accessStatus } = useAuth();
+  const [mostrarPainelAdmin, setMostrarPainelAdmin] = useState(false);
+
+  if (!authReady || accessStatus === 'carregando') {
+    return (
+      <div className="min-h-screen bg-[#14251C] text-[#F5F0E6] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <div className="w-16 h-16 rounded-2xl bg-[#20382A] border-2 border-[#354A37] flex items-center justify-center animate-pulse">
+          <Sprout className="w-9 h-9 text-[#D9AD5B]" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-xl font-bold text-[#F5F0E6]">Minha Safra</p>
+          <p className="text-sm sm:text-base text-[#D8CEB8]">Verificando seu acesso...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (mostrarPainelAdmin && isAdmin) {
+    return <AdminLiberacoesView onVoltar={() => setMostrarPainelAdmin(false)} />;
+  }
+
+  if (!user || accessStatus === 'nao_autenticado') {
+    return <LoginView />;
+  }
+
+  if (accessStatus !== 'liberado') {
+    return (
+      <AcessoPendenteView
+        onAbrirPainelAdmin={isAdmin ? () => setMostrarPainelAdmin(true) : undefined}
+      />
+    );
+  }
+
+  return (
+    <AppContent
+      onAbrirPainelAdmin={isAdmin ? () => setMostrarPainelAdmin(true) : undefined}
+    />
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <AuthProvider>
+        <AppGate />
+      </AuthProvider>
+    </AppErrorBoundary>
   );
 }

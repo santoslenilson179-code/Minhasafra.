@@ -1,0 +1,483 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Bloqueio padrão global: qualquer caminho não declarado explicitamente é negado
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // FUNÇÕES AUXILIARES DE SEGURANÇA E VALIDAÇÃO
+    // =========================================================================
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && 'email' in request.auth.token
+        && 'email_verified' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 5
+        && request.auth.token.email.size() <= 254
+        && request.auth.token.email_verified == true;
+    }
+
+    function userEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 254
+        && email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidEmailId(emailId) {
+      return isValidEmail(emailId)
+        && emailId == emailId.lower()
+        && !emailId.matches('.*/.*');
+    }
+
+    function isValidDateStr(d) {
+      return d is string
+        && d.size() == 10
+        && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidTimeStr(t) {
+      return t is string
+        && t.size() == 5
+        && t.matches('^\\d{2}:\\d{2}$');
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isPositiveAmount(val) {
+      return val is number && val > 0 && val <= 1000000000;
+    }
+
+    // Administrador identificado nas regras por custom claim ou documento /admins/{uid}
+    function isAdmin() {
+      return hasVerifiedEmail() && (
+        ('admin' in request.auth.token && request.auth.token.admin == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Verifica no banco se o e-mail verificado possui liberação com status 'ativo'
+    function hasActiveLiberacao() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/liberacoes/$(userEmailLower()))
+        && get(/databases/$(database)/documents/liberacoes/$(userEmailLower())).data.status == 'ativo';
+    }
+
+    // Usuário dono do caminho + e-mail verificado + liberação ativa no banco
+    function isAuthorizedUser(uid) {
+      return isOwner(uid) && hasActiveLiberacao();
+    }
+
+    function safraExists(uid, safraId) {
+      return isValidId(safraId) && (
+        exists(/databases/$(database)/documents/users/$(uid)/safras/$(safraId)) ||
+        existsAfter(/databases/$(database)/documents/users/$(uid)/safras/$(safraId))
+      );
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (TIPO, CHAVES OBRIGATÓRIAS/PERMITIDAS E TAMANHOS)
+    // =========================================================================
+
+    function isValidAdmin(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && isValidEmail(data.email)
+        && data.email == data.email.lower()
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLiberacao(data, emailId) {
+      return data.keys().hasAll(['email', 'status', 'tipoAcesso', 'origem', 'liberadoPorUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'status', 'tipoAcesso', 'origem', 'nomeCliente', 'observacao', 'caktoOrderId', 'liberadoPorUid', 'createdAt', 'updatedAt'])
+        && isValidEmailId(data.email)
+        && data.email == emailId
+        && data.status in ['ativo', 'pendente', 'bloqueado', 'reembolsado']
+        && data.tipoAcesso in ['vitalicio']
+        && data.origem in ['manual', 'cakto']
+        && isValidOptionalString(data, 'nomeCliente', 120)
+        && isValidOptionalString(data, 'observacao', 300)
+        && isValidOptionalString(data, 'caktoOrderId', 120)
+        && isValidId(data.liberadoPorUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUsuario(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'onboardingConcluido', 'migracaoLocalConcluida', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'nome', 'safraAtivaId', 'onboardingConcluido', 'migracaoLocalConcluida', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidEmail(data.email)
+        && data.email == userEmailLower()
+        && isValidOptionalString(data, 'nome', 120)
+        && (!('safraAtivaId' in data) || isValidId(data.safraAtivaId))
+        && data.onboardingConcluido is bool
+        && data.migracaoLocalConcluida is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSafra(data, uid, safraId) {
+      return data.keys().hasAll(['id', 'uid', 'nome', 'produtoPrincipal', 'dataInicio', 'ativa', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'nome', 'produtoPrincipal', 'dataInicio', 'ativa', 'originalCreatedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == safraId
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 100
+        && data.produtoPrincipal is string && data.produtoPrincipal.size() >= 1 && data.produtoPrincipal.size() <= 80
+        && isValidDateStr(data.dataInicio)
+        && data.ativa is bool
+        && isValidOptionalString(data, 'originalCreatedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCategoriaGasto(cat) {
+      return cat in [
+        'Funcionários / Diárias',
+        'Adubo',
+        'Defensivos',
+        'Combustível',
+        'Irrigação',
+        'Energia',
+        'Transporte',
+        'Embalagens',
+        'Manutenção',
+        'Máquinas',
+        'Outros'
+      ];
+    }
+
+    function isValidUnidade(u) {
+      return u in ['kg', 'caixa', 'saca', 'tonelada', 'unidade'];
+    }
+
+    function isValidGasto(data, uid, gastoId) {
+      return data.keys().hasAll(['id', 'uid', 'safraId', 'categoria', 'valor', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'safraId', 'categoria', 'descricao', 'valor', 'data', 'hora', 'originalCreatedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == gastoId
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidId(data.safraId)
+        && isValidCategoriaGasto(data.categoria)
+        && isValidOptionalString(data, 'descricao', 200)
+        && isPositiveAmount(data.valor)
+        && isValidDateStr(data.data)
+        && (!('hora' in data) || isValidTimeStr(data.hora))
+        && isValidOptionalString(data, 'originalCreatedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVenda(data, uid, vendaId) {
+      return data.keys().hasAll(['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'precoUnitario', 'valorTotal', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'precoUnitario', 'valorTotal', 'comprador', 'data', 'hora', 'originalCreatedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == vendaId
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidId(data.safraId)
+        && data.produto is string && data.produto.size() >= 1 && data.produto.size() <= 80
+        && isPositiveAmount(data.quantidade)
+        && isValidUnidade(data.unidade)
+        && isPositiveAmount(data.precoUnitario)
+        && isPositiveAmount(data.valorTotal)
+        && isValidOptionalString(data, 'comprador', 120)
+        && isValidDateStr(data.data)
+        && (!('hora' in data) || isValidTimeStr(data.hora))
+        && isValidOptionalString(data, 'originalCreatedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProducao(data, uid, producaoId) {
+      return data.keys().hasAll(['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'data', 'hora', 'originalCreatedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == producaoId
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidId(data.safraId)
+        && data.produto is string && data.produto.size() >= 1 && data.produto.size() <= 80
+        && isPositiveAmount(data.quantidade)
+        && isValidUnidade(data.unidade)
+        && isValidDateStr(data.data)
+        && (!('hora' in data) || isValidTimeStr(data.hora))
+        && isValidOptionalString(data, 'originalCreatedAt', 40)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLEÇÃO: ADMINS (POR UID — SEM BOOTSTRAP PELO CLIENTE)
+    // =========================================================================
+    match /admins/{uid} {
+      allow get: if hasVerifiedEmail() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // COLEÇÃO: LIBERAÇÕES COMERCIAIS (POR E-MAIL EM MINÚSCULAS)
+    // =========================================================================
+    match /liberacoes/{emailId} {
+      // Cliente só pode consultar a PRÓPRIA liberação; nunca listar outros compradores
+      allow get: if hasVerifiedEmail()
+        && isValidEmailId(emailId)
+        && (emailId == userEmailLower() || isAdmin());
+      allow list: if isAdmin();
+
+      // Somente administrador (UID em /admins ou custom claim admin) pode criar, editar ou remover
+      allow create: if hasVerifiedEmail()
+        && isValidEmailId(emailId)
+        && isValidLiberacao(incoming(), emailId)
+        && incoming().liberadoPorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if hasVerifiedEmail()
+        && isValidEmailId(emailId)
+        && isValidLiberacao(incoming(), emailId)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().liberadoPorUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'tipoAcesso',
+          'origem',
+          'nomeCliente',
+          'observacao',
+          'caktoOrderId',
+          'liberadoPorUid',
+          'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isValidEmailId(emailId) && isAdmin();
+    }
+
+    // =========================================================================
+    // COLEÇÃO: USUÁRIOS E DADOS DA SAFRA ISOLADOS POR UID
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid) && hasActiveLiberacao();
+      allow list: if false;
+
+      allow create: if isOwner(uid)
+        && isValidId(uid)
+        && isValidUsuario(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasActiveLiberacao();
+
+      allow update: if isOwner(uid)
+        && isValidId(uid)
+        && isValidUsuario(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nome',
+          'safraAtivaId',
+          'onboardingConcluido',
+          'migracaoLocalConcluida',
+          'updatedAt'
+        ])
+        && hasActiveLiberacao();
+
+      allow delete: if false;
+
+      // --- SAFRAS DO USUÁRIO ---
+      match /safras/{safraId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(safraId) && hasActiveLiberacao();
+        allow list: if isOwner(uid) && isValidId(uid) && 'uid' in resource.data && resource.data.uid == request.auth.uid && hasActiveLiberacao();
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(safraId)
+          && isValidSafra(incoming(), uid, safraId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveLiberacao();
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(safraId)
+          && isValidSafra(incoming(), uid, safraId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'nome',
+            'produtoPrincipal',
+            'dataInicio',
+            'ativa',
+            'updatedAt'
+          ])
+          && hasActiveLiberacao();
+
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(safraId) && hasActiveLiberacao();
+      }
+
+      // --- GASTOS DO USUÁRIO ---
+      match /gastos/{gastoId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(gastoId) && hasActiveLiberacao();
+        allow list: if isOwner(uid) && isValidId(uid) && 'uid' in resource.data && resource.data.uid == request.auth.uid && hasActiveLiberacao();
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(gastoId)
+          && isValidGasto(incoming(), uid, gastoId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveLiberacao()
+          && safraExists(uid, incoming().safraId);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(gastoId)
+          && isValidGasto(incoming(), uid, gastoId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'safraId',
+            'categoria',
+            'descricao',
+            'valor',
+            'data',
+            'hora',
+            'updatedAt'
+          ])
+          && hasActiveLiberacao()
+          && safraExists(uid, incoming().safraId);
+
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(gastoId) && hasActiveLiberacao();
+      }
+
+      // --- VENDAS DO USUÁRIO ---
+      match /vendas/{vendaId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(vendaId) && hasActiveLiberacao();
+        allow list: if isOwner(uid) && isValidId(uid) && 'uid' in resource.data && resource.data.uid == request.auth.uid && hasActiveLiberacao();
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(vendaId)
+          && isValidVenda(incoming(), uid, vendaId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveLiberacao()
+          && safraExists(uid, incoming().safraId);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(vendaId)
+          && isValidVenda(incoming(), uid, vendaId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'safraId',
+            'produto',
+            'quantidade',
+            'unidade',
+            'precoUnitario',
+            'valorTotal',
+            'comprador',
+            'data',
+            'hora',
+            'updatedAt'
+          ])
+          && hasActiveLiberacao()
+          && safraExists(uid, incoming().safraId);
+
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(vendaId) && hasActiveLiberacao();
+      }
+
+      // --- PRODUÇÕES / COLHEITAS DO USUÁRIO ---
+      match /producoes/{producaoId} {
+        allow get: if isOwner(uid) && isValidId(uid) && isValidId(producaoId) && hasActiveLiberacao();
+        allow list: if isOwner(uid) && isValidId(uid) && 'uid' in resource.data && resource.data.uid == request.auth.uid && hasActiveLiberacao();
+
+        allow create: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(producaoId)
+          && isValidProducao(incoming(), uid, producaoId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveLiberacao()
+          && safraExists(uid, incoming().safraId);
+
+        allow update: if isOwner(uid)
+          && isValidId(uid)
+          && isValidId(producaoId)
+          && isValidProducao(incoming(), uid, producaoId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'safraId',
+            'produto',
+            'quantidade',
+            'unidade',
+            'data',
+            'hora',
+            'updatedAt'
+          ])
+          && hasActiveLiberacao()
+          && safraExists(uid, incoming().safraId);
+
+        allow delete: if isOwner(uid) && isValidId(uid) && isValidId(producaoId) && hasActiveLiberacao();
+      }
+    }
+  }
+}

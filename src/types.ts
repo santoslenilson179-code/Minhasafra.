@@ -70,3 +70,30 @@ export interface AppDataBackup {
 
 export type TabType = 'inicio' | 'registros' | 'resultado' | 'historico' | 'mais';
 export type TipoRegistro = 'gasto' | 'venda' | 'producao';
+
+export type StatusLiberacao = 'ativo' | 'pendente' | 'bloqueado' | 'reembolsado';
+export type TipoAcessoLiberacao = 'vitalicio';
+export type OrigemLiberacao = 'manual' | 'cakto';
+
+export interface Liberacao {
+  email: string;
+  status: StatusLiberacao;
+  tipoAcesso: TipoAcessoLiberacao;
+  origem: OrigemLiberacao;
+  nomeCliente?: string;
+  observacao?: string;
+  caktoOrderId?: string;
+  liberadoPorUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type StatusPortaoAcesso =
+  | 'carregando'
+  | 'nao_autenticado'
+  | 'email_nao_verificado'
+  | 'nao_liberado'
+  | 'bloqueado'
+  | 'liberado'
+  | 'erro_verificacao';
+

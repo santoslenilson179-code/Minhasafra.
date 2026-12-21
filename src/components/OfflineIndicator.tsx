@@ -13,7 +13,7 @@ export const OfflineIndicator: React.FC = () => {
       className="fixed top-2 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2.5 bg-[#C86F42] text-[#F5F0E6] px-4 py-2.5 rounded-full text-sm font-bold shadow-xl border border-[#D9AD5B] max-w-[92vw]"
     >
       <WifiOff className="w-5 h-5 shrink-0 text-[#F5F0E6]" />
-      <span>Modo sem internet — seus dados continuam salvos no celular</span>
+      <span>Sem conexão com a internet — reconecte para salvar e consultar seus dados</span>
     </div>
   );
 };

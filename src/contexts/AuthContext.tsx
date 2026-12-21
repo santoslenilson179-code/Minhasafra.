@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   GoogleAuthProvider,
   User,
@@ -10,13 +10,14 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { auth, testConnection } from '../services/firebase';
+import { auth } from '../services/firebase';
 import {
   consultarMinhaLiberacao,
   limparCacheNuvemAoSair,
   normalizarEmail,
   verificarAdminPorUid,
 } from '../services/accessService';
+import { limparCacheEmMemoriaNuvem } from '../services/cloudStorage';
 import { Liberacao, StatusPortaoAcesso } from '../types';
 import { isFalhaPopupGoogle, traduzirErroAuth } from '../utils/authMessages';
 
@@ -33,6 +34,7 @@ interface AuthContextValue {
   isAdmin: boolean;
   liberacao: Liberacao | null;
   accessStatus: StatusPortaoAcesso;
+  accessConfirmedUid: string | null;
   accessErrorMessage: string | null;
   entrarComGoogle: () => Promise<AuthActionResult>;
   entrarComEmailSenha: (email: string, senha: string) => Promise<AuthActionResult>;
@@ -51,23 +53,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isAdmin, setIsAdmin] = useState(false);
   const [liberacao, setLiberacao] = useState<Liberacao | null>(null);
   const [accessStatus, setAccessStatus] = useState<StatusPortaoAcesso>('carregando');
+  const [accessConfirmedUid, setAccessConfirmedUid] = useState<string | null>(null);
   const [accessErrorMessage, setAccessErrorMessage] = useState<string | null>(null);
+  const lastUidRef = useRef<string | null>(null);
+  const evalSeqRef = useRef(0);
 
-  const avaliarAcessoUsuario = useCallback(async (currentUser: User | null) => {
+  const avaliarAcessoUsuario = useCallback(async (currentUser: User | null, forceTokenRefresh = false) => {
+    const seq = ++evalSeqRef.current;
+    const aindaAtual = () => seq === evalSeqRef.current;
+
     if (!currentUser) {
       setIsAdmin(false);
       setLiberacao(null);
+      setAccessConfirmedUid(null);
       setAccessErrorMessage(null);
       setAccessStatus('nao_autenticado');
       return;
     }
 
     setAccessStatus('carregando');
+    setAccessConfirmedUid(null);
     setAccessErrorMessage(null);
 
     if (!currentUser.emailVerified || !currentUser.email) {
       setIsAdmin(false);
       setLiberacao(null);
+      setAccessConfirmedUid(null);
       setAccessStatus('email_nao_verificado');
       return;
     }
@@ -75,32 +86,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       let hasAdminClaim = false;
       try {
-        const tokenRes = await currentUser.getIdTokenResult();
+        let tokenRes = await currentUser.getIdTokenResult(forceTokenRefresh);
+        // Se o token em cache ainda não refletir email_verified=true (ex: logo após confirmar o link),
+        // força renovação antes de consultar Firestore para evitar permission-denied transitório.
+        if (!forceTokenRefresh && tokenRes.claims?.email_verified !== true) {
+          tokenRes = await currentUser.getIdTokenResult(true);
+        }
         hasAdminClaim = tokenRes.claims?.admin === true;
       } catch {
         hasAdminClaim = false;
       }
 
-      const [adminPorDoc, libDoc] = await Promise.all([
-        verificarAdminPorUid(currentUser.uid),
-        consultarMinhaLiberacao(currentUser.email),
-      ]);
+      if (!aindaAtual() || auth.currentUser?.uid !== currentUser.uid) return;
+
+      let timeoutId: number | undefined;
+      const [adminPorDoc, libDoc] = await Promise.race([
+        Promise.all([
+          verificarAdminPorUid(currentUser.uid),
+          consultarMinhaLiberacao(currentUser.email),
+        ]),
+        new Promise<never>((_, reject) => {
+          timeoutId = window.setTimeout(
+            () => reject(new Error('Tempo esgotado ao verificar liberação.')),
+            12000
+          );
+        }),
+      ]).finally(() => {
+        if (timeoutId !== undefined) {
+          window.clearTimeout(timeoutId);
+        }
+      });
+
+      if (!aindaAtual() || auth.currentUser?.uid !== currentUser.uid) return;
 
       const adminOk = hasAdminClaim || adminPorDoc;
       setIsAdmin(adminOk);
       setLiberacao(libDoc);
 
       if (libDoc && libDoc.status === 'ativo') {
+        setAccessConfirmedUid(currentUser.uid);
         setAccessStatus('liberado');
       } else if (libDoc && (libDoc.status === 'bloqueado' || libDoc.status === 'reembolsado')) {
+        setAccessConfirmedUid(null);
         setAccessStatus('bloqueado');
       } else {
+        setAccessConfirmedUid(null);
         setAccessStatus('nao_liberado');
       }
     } catch (error) {
+      if (!aindaAtual()) return;
       console.error('Erro ao verificar liberação:', error);
       setIsAdmin(false);
       setLiberacao(null);
+      setAccessConfirmedUid(null);
       setAccessErrorMessage(
         'Não foi possível verificar sua liberação agora. Confira sua internet e tente novamente.'
       );
@@ -109,13 +147,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
-    void testConnection();
-    const unsubscribe = onAuthStateChanged(auth, async currentUser => {
-      setUser(currentUser);
-      setAuthReady(true);
-      await avaliarAcessoUsuario(currentUser);
-    });
-    return unsubscribe;
+    let authResolved = false;
+
+    const fallbackTimer = window.setTimeout(() => {
+      if (!authResolved) {
+        setAuthReady(true);
+        setAccessStatus(prev => (prev === 'carregando' ? 'nao_autenticado' : prev));
+      }
+    }, 10000);
+
+    const unsubscribe = onAuthStateChanged(
+      auth,
+      async currentUser => {
+        authResolved = true;
+        window.clearTimeout(fallbackTimer);
+        const nextUid = currentUser?.uid ?? null;
+        if (lastUidRef.current !== null && lastUidRef.current !== nextUid) {
+          limparCacheNuvemAoSair();
+          limparCacheEmMemoriaNuvem();
+        } else if (nextUid === null) {
+          limparCacheEmMemoriaNuvem();
+        }
+        lastUidRef.current = nextUid;
+        setUser(currentUser);
+        setAuthReady(true);
+        await avaliarAcessoUsuario(currentUser);
+      },
+      error => {
+        authResolved = true;
+        window.clearTimeout(fallbackTimer);
+        console.error('Erro ao iniciar autenticação:', error);
+        evalSeqRef.current++;
+        lastUidRef.current = null;
+        limparCacheNuvemAoSair();
+        limparCacheEmMemoriaNuvem();
+        setUser(null);
+        setIsAdmin(false);
+        setLiberacao(null);
+        setAccessConfirmedUid(null);
+        setAuthReady(true);
+        setAccessStatus('nao_autenticado');
+      }
+    );
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubscribe();
+    };
   }, [avaliarAcessoUsuario]);
 
   const entrarComGoogle = useCallback(async (): Promise<AuthActionResult> => {
@@ -231,15 +309,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     const updatedUser = auth.currentUser;
     setUser(updatedUser);
-    await avaliarAcessoUsuario(updatedUser);
+    await avaliarAcessoUsuario(updatedUser, true);
   }, [avaliarAcessoUsuario]);
 
   const sair = useCallback(async () => {
+    evalSeqRef.current++;
+    lastUidRef.current = null;
     setIsAdmin(false);
     setLiberacao(null);
+    setAccessConfirmedUid(null);
     setAccessErrorMessage(null);
     setAccessStatus('nao_autenticado');
     limparCacheNuvemAoSair();
+    limparCacheEmMemoriaNuvem();
     await signOut(auth);
   }, []);
 
@@ -251,6 +333,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAdmin,
         liberacao,
         accessStatus,
+        accessConfirmedUid,
         accessErrorMessage,
         entrarComGoogle,
         entrarComEmailSenha,

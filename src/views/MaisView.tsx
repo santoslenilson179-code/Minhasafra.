@@ -26,12 +26,14 @@ interface MaisViewProps {
   safraAtiva: Safra | null;
   onOpenSafras: () => void;
   onExportarBackup: () => void;
-  onImportarBackup: (jsonContent: string) => { success: boolean; message: string };
-  onApagarTodosDados: () => void;
+  onImportarBackup: (jsonContent: string) => { success: boolean; message: string } | Promise<{ success: boolean; message: string }>;
+  onApagarTodosDados: () => void | Promise<void>;
   onAbrirOnboarding: () => void;
   onAbrirRelatorioWhatsapp: () => void;
   onAbrirCalculadoraLucros: () => void;
   onAbrirPainelAdmin?: () => void;
+  temDadosLocaisParaImportar?: boolean;
+  onAbrirMigracaoLocal?: () => void;
 }
 
 export const MaisView: React.FC<MaisViewProps> = ({
@@ -44,6 +46,8 @@ export const MaisView: React.FC<MaisViewProps> = ({
   onAbrirRelatorioWhatsapp,
   onAbrirCalculadoraLucros,
   onAbrirPainelAdmin,
+  temDadosLocaisParaImportar = false,
+  onAbrirMigracaoLocal,
 }) => {
   const { user, isAdmin, sair } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -52,22 +56,36 @@ export const MaisView: React.FC<MaisViewProps> = ({
   const [modalSobre, setModalSobre] = useState(false);
   const [modalSuporte, setModalSuporte] = useState(false);
   const [modalConfirmarSair, setModalConfirmarSair] = useState(false);
+  const [processando, setProcessando] = useState(false);
 
   const handleArquivoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = event => {
+    reader.onload = async event => {
       const content = event.target?.result as string;
       if (content) {
-        const resultado = onImportarBackup(content);
-        if (resultado.success) {
-          setFeedback({ tipo: 'sucesso', texto: resultado.message });
-        } else {
-          setFeedback({ tipo: 'erro', texto: resultado.message });
+        setProcessando(true);
+        try {
+          const resultado = await onImportarBackup(content);
+          if (resultado.success) {
+            setFeedback({ tipo: 'sucesso', texto: resultado.message });
+          } else {
+            setFeedback({ tipo: 'erro', texto: resultado.message });
+          }
+        } catch (err) {
+          setFeedback({
+            tipo: 'erro',
+            texto:
+              err instanceof Error && err.message
+                ? err.message
+                : 'Não foi possível restaurar o backup agora. Confira sua internet e tente novamente.',
+          });
+        } finally {
+          setProcessando(false);
+          setTimeout(() => setFeedback(null), 4500);
         }
-        setTimeout(() => setFeedback(null), 4000);
       }
     };
     reader.readAsText(file);
@@ -286,6 +304,33 @@ export const MaisView: React.FC<MaisViewProps> = ({
           </span>
         </button>
 
+        {/* Importar dados antigos do aparelho (Etapa 4) */}
+        {temDadosLocaisParaImportar && onAbrirMigracaoLocal && (
+          <button
+            id="btn-menu-importar-dados-aparelho"
+            type="button"
+            onClick={onAbrirMigracaoLocal}
+            className="w-full p-4 flex items-center justify-between hover:bg-[#14251C]/60 transition rounded-2xl text-left min-h-[64px]"
+          >
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#14251C] border border-[#D9AD5B]/60 text-[#D9AD5B] flex items-center justify-center shrink-0">
+                <Upload className="w-6 h-6 text-[#D9AD5B]" />
+              </div>
+              <div>
+                <p className="font-bold text-[#F5F0E6] text-base">
+                  Importar dados antigos do aparelho
+                </p>
+                <p className="text-sm text-[#D8CEB8]">
+                  Copiar registros salvos localmente para esta conta
+                </p>
+              </div>
+            </div>
+            <span className="px-3 py-1.5 bg-[#14251C] border border-[#D9AD5B]/50 text-[#D9AD5B] text-sm font-bold rounded-xl shrink-0">
+              Trazer
+            </span>
+          </button>
+        )}
+
         {/* Input file invisível */}
         <input
           ref={fileInputRef}
@@ -362,17 +407,17 @@ export const MaisView: React.FC<MaisViewProps> = ({
         </button>
       </div>
 
-      {/* Security & Offline Guarantee Note (Requirement 11) */}
+      {/* Security & Cloud Guarantee Note */}
       <div className="p-4 sm:p-5 bg-[#14251C] rounded-3xl border border-[#354A37] text-sm text-[#D8CEB8] space-y-2">
         <div className="flex items-center gap-2 text-[#D9AD5B] font-bold text-base">
           <ShieldCheck className="w-5 h-5 text-[#D9AD5B]" />
-          <span>Armazenamento no Aparelho</span>
+          <span>Dados Protegidos na Sua Conta</span>
         </div>
         <p className="text-base leading-relaxed text-[#F5F0E6] font-medium">
-          Seus dados ficam salvos neste aparelho. Para não perder nada, faça cópias de segurança periodicamente.
+          Seus registros são salvos na sua conta na nuvem, separados exclusivamente para você. Para abrir o aplicativo e carregar seus dados, é preciso internet. Você pode baixar cópias de segurança (backup) quando quiser.
         </p>
         <p className="text-xs text-[#D8CEB8]">
-          O aplicativo funciona normalmente mesmo sem sinal de internet no campo.
+          Os registros antigos salvos neste aparelho continuam preservados e não são apagados automaticamente.
         </p>
       </div>
 
@@ -399,8 +444,8 @@ export const MaisView: React.FC<MaisViewProps> = ({
                 O <strong className="text-[#F5F0E6]">Minha Safra</strong> foi desenvolvido sob medida para pequenos e médios produtores rurais que buscam clareza financeira sem complicações.
               </p>
               <div className="p-3.5 bg-[#14251C] rounded-xl border border-[#354A37] space-y-1.5 font-medium text-[#F5F0E6]">
-                <p>✓ Funciona sem internet (offline)</p>
-                <p>✓ Sem cadastro ou senhas complicadas</p>
+                <p>✓ Dados na nuvem, separados por conta</p>
+                <p>✓ Acesso liberado para o e-mail da compra</p>
                 <p>✓ Cálculo automático de custo e lucro</p>
                 <p>✓ Cotação e relatório fácil para WhatsApp</p>
               </div>
@@ -433,7 +478,7 @@ export const MaisView: React.FC<MaisViewProps> = ({
                 Apagar todos os dados?
               </h3>
               <p className="text-sm text-[#D8CEB8] mt-2 leading-relaxed">
-                Tem certeza? Todos os gastos, vendas, produções e safras cadastradas neste aparelho serão excluídos permanentemente.
+                Tem certeza? Todos os gastos, vendas, produções e safras salvos na nuvem desta conta serão excluídos permanentemente. Os dados antigos deste aparelho não são apagados.
               </p>
               <p className="text-sm text-[#D9AD5B] font-bold bg-[#14251C] p-3 rounded-xl border border-[#354A37] mt-3">
                 💡 Dica: Se quiser guardar uma cópia antes, clique em Cancelar e use "Salvar Cópia dos Dados (Backup)".
@@ -443,21 +488,39 @@ export const MaisView: React.FC<MaisViewProps> = ({
             <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 id="btn-cancelar-apagar-todos"
+                disabled={processando}
                 onClick={() => setModalConfirmarApagar(false)}
-                className="py-3.5 bg-[#14251C] text-[#F5F0E6] border border-[#354A37] rounded-xl font-bold text-base hover:bg-[#354A37] transition min-h-[52px]"
+                className="py-3.5 bg-[#14251C] text-[#F5F0E6] border border-[#354A37] rounded-xl font-bold text-base hover:bg-[#354A37] disabled:opacity-60 transition min-h-[52px]"
               >
                 Cancelar
               </button>
               <button
                 id="btn-confirmar-apagar-todos"
-                onClick={() => {
-                  onApagarTodosDados();
-                  setModalConfirmarApagar(false);
+                disabled={processando}
+                onClick={async () => {
+                  setProcessando(true);
+                  try {
+                    await onApagarTodosDados();
+                    setModalConfirmarApagar(false);
+                    setFeedback({ tipo: 'sucesso', texto: 'Dados da conta limpos com sucesso.' });
+                  } catch (err) {
+                    setModalConfirmarApagar(false);
+                    setFeedback({
+                      tipo: 'erro',
+                      texto:
+                        err instanceof Error && err.message
+                          ? err.message
+                          : 'Não foi possível apagar os dados agora. Confira sua internet e tente novamente.',
+                    });
+                  } finally {
+                    setProcessando(false);
+                    setTimeout(() => setFeedback(null), 4500);
+                  }
                 }}
-                className="py-3.5 bg-[#DC4C4C] hover:bg-[#DC4C4C]/90 text-white rounded-xl font-bold text-base shadow-md transition min-h-[52px] flex items-center justify-center gap-1.5"
+                className="py-3.5 bg-[#DC4C4C] hover:bg-[#DC4C4C]/90 disabled:opacity-60 text-white rounded-xl font-bold text-base shadow-md transition min-h-[52px] flex items-center justify-center gap-1.5"
               >
-                <span>🗑️</span>
-                <span>Sim, apagar tudo</span>
+                <span>{processando ? '⏳' : '🗑️'}</span>
+                <span>{processando ? 'Apagando...' : 'Sim, apagar tudo'}</span>
               </button>
             </div>
           </div>
@@ -473,7 +536,7 @@ export const MaisView: React.FC<MaisViewProps> = ({
             <div>
               <h3 className="text-xl font-bold text-[#F5F0E6]">Sair da sua conta?</h3>
               <p className="text-sm text-[#D8CEB8] mt-2 leading-relaxed">
-                Você voltará para a tela de entrada. Seus lançamentos salvos no aparelho continuam preservados.
+                Você voltará para a tela de entrada. Seus dados na nuvem ficam protegidos na sua conta e os registros antigos do aparelho continuam preservados.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 pt-1">

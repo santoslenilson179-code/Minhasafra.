@@ -130,6 +130,24 @@
           "type": "boolean",
           "description": "Indica se os dados antigos do aparelho já foram migrados."
         },
+        "migracaoLocalEm": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor da conclusão da migração local."
+        },
+        "migracaoLocalContagens": {
+          "type": "object",
+          "description": "Contagens auditáveis da última migração local concluída.",
+          "properties": {
+            "safras": { "type": "integer", "minimum": 0, "maximum": 100000 },
+            "gastos": { "type": "integer", "minimum": 0, "maximum": 100000 },
+            "vendas": { "type": "integer", "minimum": 0, "maximum": 100000 },
+            "producoes": { "type": "integer", "minimum": 0, "maximum": 100000 },
+            "conflitos": { "type": "integer", "minimum": 0, "maximum": 100000 },
+            "ignorados": { "type": "integer", "minimum": 0, "maximum": 100000 }
+          },
+          "required": ["safras", "gastos", "vendas", "producoes", "conflitos", "ignorados"]
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

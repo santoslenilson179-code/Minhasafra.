@@ -8,7 +8,7 @@ interface RegistroVendaModalProps {
   onClose: () => void;
   safraId: string;
   safraNome: string;
-  onSave: (venda: Omit<Venda, 'id' | 'createdAt'>, idParaEditar?: string) => void;
+  onSave: (venda: Omit<Venda, 'id' | 'createdAt'>, idParaEditar?: string) => void | Promise<void>;
   vendaParaEditar?: Venda | null;
 }
 
@@ -44,6 +44,7 @@ export const RegistroVendaModal: React.FC<RegistroVendaModalProps> = ({
   const [data, setData] = useState(obterDataHojeISO());
   const [hora, setHora] = useState(obterHoraAtual());
   const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const [sucesso, setSucesso] = useState(false);
 
   useEffect(() => {
@@ -72,6 +73,7 @@ export const RegistroVendaModal: React.FC<RegistroVendaModalProps> = ({
       setHora(obterHoraAtual());
     }
     setErro('');
+    setSalvando(false);
     setSucesso(false);
   }, [vendaParaEditar, isOpen]);
 
@@ -82,8 +84,9 @@ export const RegistroVendaModal: React.FC<RegistroVendaModalProps> = ({
   const precoUnitarioNum = parseValorMoeda(precoUnitarioTexto);
   const totalCalculado = Math.round((quantidadeNum * precoUnitarioNum) * 100) / 100;
 
-  const handleSalvar = (e: React.FormEvent) => {
+  const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (salvando || sucesso) return;
     setErro('');
 
     if (!produtoFinal) {
@@ -106,26 +109,37 @@ export const RegistroVendaModal: React.FC<RegistroVendaModalProps> = ({
       return;
     }
 
-    onSave(
-      {
-        safraId,
-        produto: produtoFinal,
-        quantidade: quantidadeNum,
-        unidade,
-        precoUnitario: precoUnitarioNum,
-        valorTotal: totalCalculado,
-        comprador: comprador.trim() || undefined,
-        data,
-        hora: hora || obterHoraAtual(),
-      },
-      vendaParaEditar?.id
-    );
+    setSalvando(true);
+    try {
+      await onSave(
+        {
+          safraId,
+          produto: produtoFinal,
+          quantidade: quantidadeNum,
+          unidade,
+          precoUnitario: precoUnitarioNum,
+          valorTotal: totalCalculado,
+          comprador: comprador.trim() || undefined,
+          data,
+          hora: hora || obterHoraAtual(),
+        },
+        vendaParaEditar?.id
+      );
 
-    setSucesso(true);
-    setTimeout(() => {
-      setSucesso(false);
-      onClose();
-    }, 1200);
+      setSucesso(true);
+      setTimeout(() => {
+        setSucesso(false);
+        onClose();
+      }, 900);
+    } catch (err) {
+      setErro(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível salvar a venda agora. Confira sua internet e tente novamente.'
+      );
+    } finally {
+      setSalvando(false);
+    }
   };
 
   return (
@@ -341,11 +355,17 @@ export const RegistroVendaModal: React.FC<RegistroVendaModalProps> = ({
             <button
               id="btn-salvar-venda"
               type="submit"
-              disabled={sucesso}
-              className="w-full py-4 px-4 bg-[#C86F42] hover:bg-[#C86F42]/90 active:scale-[0.99] text-[#F5F0E6] rounded-2xl font-bold text-lg shadow-md flex items-center justify-center gap-2.5 transition min-h-[56px]"
+              disabled={salvando || sucesso}
+              className="w-full py-4 px-4 bg-[#C86F42] hover:bg-[#C86F42]/90 disabled:opacity-60 active:scale-[0.99] text-[#F5F0E6] rounded-2xl font-bold text-lg shadow-md flex items-center justify-center gap-2.5 transition min-h-[56px]"
             >
-              <span className="text-xl">💾</span>
-              <span>{vendaParaEditar ? 'SALVAR ALTERAÇÕES' : 'SALVAR VENDA'}</span>
+              <span className="text-xl">{salvando ? '⏳' : '💾'}</span>
+              <span>
+                {salvando
+                  ? 'SALVANDO...'
+                  : vendaParaEditar
+                  ? 'SALVAR ALTERAÇÕES'
+                  : 'SALVAR VENDA'}
+              </span>
             </button>
           </div>
         </form>

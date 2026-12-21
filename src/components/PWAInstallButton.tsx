@@ -26,7 +26,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'header' | 'card' }> = ({ va
             </div>
             <div className="text-left">
               <p className="font-bold text-base text-[#F5F0E6]">Instalar aplicativo</p>
-              <p className="text-sm text-[#D8CEB8]">Use na roça mesmo sem internet</p>
+              <p className="text-sm text-[#D8CEB8]">Atalho rápido na tela inicial do celular</p>
             </div>
           </div>
           <span className="px-4 py-2 bg-[#C86F42] hover:bg-[#b86134] text-[#F5F0E6] font-bold text-sm rounded-xl shadow-xs">

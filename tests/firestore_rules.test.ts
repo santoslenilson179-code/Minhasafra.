@@ -233,6 +233,113 @@ class RulesEvaluator {
     );
   }
 
+  private isValidContagemInt(val: unknown): boolean {
+    return typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 100000;
+  }
+
+  private isValidMigracaoContagens(m: unknown): boolean {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
+    const obj = m as Record<string, unknown>;
+    return (
+      this.hasKeysOnly(
+        obj,
+        ['safras', 'gastos', 'vendas', 'producoes', 'conflitos', 'ignorados'],
+        ['safras', 'gastos', 'vendas', 'producoes', 'conflitos', 'ignorados']
+      ) &&
+      this.isValidContagemInt(obj.safras) &&
+      this.isValidContagemInt(obj.gastos) &&
+      this.isValidContagemInt(obj.vendas) &&
+      this.isValidContagemInt(obj.producoes) &&
+      this.isValidContagemInt(obj.conflitos) &&
+      this.isValidContagemInt(obj.ignorados)
+    );
+  }
+
+  private isValidUsuario(auth: AuthContext, data: Record<string, unknown>, uid: string): boolean {
+    return (
+      this.hasKeysOnly(
+        data,
+        ['uid', 'email', 'onboardingConcluido', 'migracaoLocalConcluida', 'createdAt', 'updatedAt'],
+        [
+          'uid',
+          'email',
+          'nome',
+          'safraAtivaId',
+          'onboardingConcluido',
+          'migracaoLocalConcluida',
+          'migracaoLocalEm',
+          'migracaoLocalContagens',
+          'createdAt',
+          'updatedAt',
+        ]
+      ) &&
+      this.isValidId(data.uid) &&
+      data.uid === uid &&
+      data.uid === auth?.uid &&
+      this.isValidEmail(data.email) &&
+      data.email === this.userEmailLower(auth) &&
+      this.isValidOptionalString(data, 'nome', 120) &&
+      (!('safraAtivaId' in data) || this.isValidId(data.safraAtivaId)) &&
+      typeof data.onboardingConcluido === 'boolean' &&
+      typeof data.migracaoLocalConcluida === 'boolean' &&
+      (!('migracaoLocalEm' in data) || data.migracaoLocalEm === SERVER_TIME) &&
+      (!('migracaoLocalContagens' in data) || this.isValidMigracaoContagens(data.migracaoLocalContagens)) &&
+      data.createdAt === SERVER_TIME &&
+      data.updatedAt === SERVER_TIME
+    );
+  }
+
+  private isValidVenda(auth: AuthContext, data: Record<string, unknown>, uid: string, vendaId: string): boolean {
+    return (
+      this.hasKeysOnly(
+        data,
+        ['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'precoUnitario', 'valorTotal', 'data', 'createdAt', 'updatedAt'],
+        ['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'precoUnitario', 'valorTotal', 'comprador', 'data', 'hora', 'originalCreatedAt', 'createdAt', 'updatedAt']
+      ) &&
+      this.isValidId(data.id) &&
+      data.id === vendaId &&
+      this.isValidId(data.uid) &&
+      data.uid === uid &&
+      data.uid === auth?.uid &&
+      this.isValidId(data.safraId) &&
+      typeof data.produto === 'string' && data.produto.length >= 1 && data.produto.length <= 80 &&
+      this.isPositiveAmount(data.quantidade) &&
+      UNIDADES_VALIDAS.has(String(data.unidade)) &&
+      this.isPositiveAmount(data.precoUnitario) &&
+      this.isPositiveAmount(data.valorTotal) &&
+      this.isValidOptionalString(data, 'comprador', 120) &&
+      this.isValidDateStr(data.data) &&
+      (!('hora' in data) || this.isValidTimeStr(data.hora)) &&
+      this.isValidOptionalString(data, 'originalCreatedAt', 40) &&
+      data.createdAt === SERVER_TIME &&
+      data.updatedAt === SERVER_TIME
+    );
+  }
+
+  private isValidProducao(auth: AuthContext, data: Record<string, unknown>, uid: string, producaoId: string): boolean {
+    return (
+      this.hasKeysOnly(
+        data,
+        ['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'data', 'createdAt', 'updatedAt'],
+        ['id', 'uid', 'safraId', 'produto', 'quantidade', 'unidade', 'data', 'hora', 'originalCreatedAt', 'createdAt', 'updatedAt']
+      ) &&
+      this.isValidId(data.id) &&
+      data.id === producaoId &&
+      this.isValidId(data.uid) &&
+      data.uid === uid &&
+      data.uid === auth?.uid &&
+      this.isValidId(data.safraId) &&
+      typeof data.produto === 'string' && data.produto.length >= 1 && data.produto.length <= 80 &&
+      this.isPositiveAmount(data.quantidade) &&
+      UNIDADES_VALIDAS.has(String(data.unidade)) &&
+      this.isValidDateStr(data.data) &&
+      (!('hora' in data) || this.isValidTimeStr(data.hora)) &&
+      this.isValidOptionalString(data, 'originalCreatedAt', 40) &&
+      data.createdAt === SERVER_TIME &&
+      data.updatedAt === SERVER_TIME
+    );
+  }
+
   // --- OPERAÇÕES ---
   canGetAdmin(auth: AuthContext, uid: string): boolean {
     return this.hasVerifiedEmail(auth) && this.isValidId(uid) && auth?.uid === uid;
@@ -345,6 +452,108 @@ class RulesEvaluator {
       this.isValidGasto(auth, data, uid, gastoId) &&
       this.hasActiveLiberacao(auth) &&
       this.safraExists(uid, String(data.safraId))
+    );
+  }
+
+  canGetUsuario(auth: AuthContext, uid: string): boolean {
+    return this.isOwner(auth, uid) && this.isValidId(uid) && this.hasActiveLiberacao(auth);
+  }
+
+  canListUsuarios(): boolean {
+    return false;
+  }
+
+  canCreateUsuario(auth: AuthContext, uid: string, data: Record<string, unknown>): boolean {
+    return (
+      this.isOwner(auth, uid) &&
+      this.isValidId(uid) &&
+      this.isValidUsuario(auth, data, uid) &&
+      this.hasActiveLiberacao(auth)
+    );
+  }
+
+  canUpdateUsuario(
+    auth: AuthContext,
+    uid: string,
+    incoming: Record<string, unknown>,
+    existing: Record<string, unknown>
+  ): boolean {
+    return (
+      this.isOwner(auth, uid) &&
+      this.isValidId(uid) &&
+      this.isValidUsuario(auth, incoming, uid) &&
+      incoming.uid === existing.uid &&
+      incoming.email === existing.email &&
+      incoming.createdAt === existing.createdAt &&
+      incoming.updatedAt === SERVER_TIME &&
+      this.affectedKeysOnly(incoming, existing, [
+        'nome',
+        'safraAtivaId',
+        'onboardingConcluido',
+        'migracaoLocalConcluida',
+        'migracaoLocalEm',
+        'migracaoLocalContagens',
+        'updatedAt',
+      ]) &&
+      this.hasActiveLiberacao(auth)
+    );
+  }
+
+  canCreateVenda(auth: AuthContext, uid: string, vendaId: string, data: Record<string, unknown>): boolean {
+    return (
+      this.isOwner(auth, uid) &&
+      this.isValidId(uid) &&
+      this.isValidId(vendaId) &&
+      this.isValidVenda(auth, data, uid, vendaId) &&
+      this.hasActiveLiberacao(auth) &&
+      this.safraExists(uid, String(data.safraId))
+    );
+  }
+
+  canCreateProducao(auth: AuthContext, uid: string, producaoId: string, data: Record<string, unknown>): boolean {
+    return (
+      this.isOwner(auth, uid) &&
+      this.isValidId(uid) &&
+      this.isValidId(producaoId) &&
+      this.isValidProducao(auth, data, uid, producaoId) &&
+      this.hasActiveLiberacao(auth) &&
+      this.safraExists(uid, String(data.safraId))
+    );
+  }
+
+  canDeleteUserSubdoc(auth: AuthContext, uid: string, docId: string): boolean {
+    return this.isOwner(auth, uid) && this.isValidId(uid) && this.isValidId(docId) && this.hasActiveLiberacao(auth);
+  }
+
+  canUpdateVenda(auth: AuthContext, uid: string, vendaId: string, incoming: Record<string, unknown>, existing: Record<string, unknown>): boolean {
+    return (
+      this.isOwner(auth, uid) &&
+      this.isValidId(uid) &&
+      this.isValidId(vendaId) &&
+      this.isValidVenda(auth, incoming, uid, vendaId) &&
+      incoming.id === existing.id &&
+      incoming.uid === existing.uid &&
+      incoming.createdAt === existing.createdAt &&
+      incoming.updatedAt === SERVER_TIME &&
+      this.affectedKeysOnly(incoming, existing, ['safraId', 'produto', 'quantidade', 'unidade', 'precoUnitario', 'valorTotal', 'comprador', 'data', 'hora', 'updatedAt']) &&
+      this.hasActiveLiberacao(auth) &&
+      this.safraExists(uid, String(incoming.safraId))
+    );
+  }
+
+  canUpdateProducao(auth: AuthContext, uid: string, producaoId: string, incoming: Record<string, unknown>, existing: Record<string, unknown>): boolean {
+    return (
+      this.isOwner(auth, uid) &&
+      this.isValidId(uid) &&
+      this.isValidId(producaoId) &&
+      this.isValidProducao(auth, incoming, uid, producaoId) &&
+      incoming.id === existing.id &&
+      incoming.uid === existing.uid &&
+      incoming.createdAt === existing.createdAt &&
+      incoming.updatedAt === SERVER_TIME &&
+      this.affectedKeysOnly(incoming, existing, ['safraId', 'produto', 'quantidade', 'unidade', 'data', 'hora', 'updatedAt']) &&
+      this.hasActiveLiberacao(auth) &&
+      this.safraExists(uid, String(incoming.safraId))
     );
   }
 }
@@ -685,4 +894,189 @@ assert.equal(
 );
 console.log('✓ 9. Todos os ataques Dirty Dozen (tipos, limites, órfãos, shadow fields, timestamps) bloqueados');
 
-console.log('\n✅ TODOS OS TESTES DE REGRAS DA ETAPA 1 PASSARAM COM SUCESSO!');
+// 9. Validação de Etapa 3: users/{uid}, vendas e producoes (CRUD e isolamento A vs B)
+const userDocA = {
+  uid: 'uid-cliente-a',
+  email: 'cliente.a@gmail.com',
+  safraAtivaId: 'safra-a-1',
+  onboardingConcluido: false,
+  migracaoLocalConcluida: false,
+  createdAt: SERVER_TIME,
+  updatedAt: SERVER_TIME,
+};
+const vendaDocA = {
+  id: 'venda-a-1',
+  uid: 'uid-cliente-a',
+  safraId: 'safra-a-1',
+  produto: 'Manga Palmer',
+  quantidade: 500,
+  unidade: 'kg',
+  precoUnitario: 3.5,
+  valorTotal: 1750,
+  comprador: 'Ceasa',
+  data: '2026-12-20',
+  hora: '09:15',
+  createdAt: SERVER_TIME,
+  updatedAt: SERVER_TIME,
+};
+const producaoDocA = {
+  id: 'prod-a-1',
+  uid: 'uid-cliente-a',
+  safraId: 'safra-a-1',
+  produto: 'Manga Palmer',
+  quantidade: 800,
+  unidade: 'kg',
+  data: '2026-12-20',
+  hora: '07:45',
+  createdAt: SERVER_TIME,
+  updatedAt: SERVER_TIME,
+};
+
+assert.equal(evaluator.canCreateUsuario(clienteA, 'uid-cliente-a', userDocA), true, 'Cliente A liberado cria próprio perfil');
+assert.equal(evaluator.canGetUsuario(clienteA, 'uid-cliente-a'), true, 'Cliente A liberado lê próprio perfil');
+assert.equal(evaluator.canGetUsuario(clienteB, 'uid-cliente-a'), false, 'Cliente B não lê perfil do Cliente A');
+assert.equal(evaluator.canListUsuarios(), false, 'Ninguém pode listar /users');
+assert.equal(evaluator.canCreateUsuario(naoLiberado, 'uid-sem-lib', { ...userDocA, uid: 'uid-sem-lib', email: 'novo.curioso@gmail.com' }), false, 'Não liberado não cria perfil');
+assert.equal(evaluator.canCreateUsuario(clienteBloqueado, 'uid-bloq', { ...userDocA, uid: 'uid-bloq', email: 'cliente.bloqueado@gmail.com' }), false, 'Bloqueado não cria perfil');
+
+assert.equal(evaluator.canCreateVenda(clienteA, 'uid-cliente-a', 'venda-a-1', vendaDocA), true, 'Cliente A cria venda válida');
+assert.equal(evaluator.canCreateVenda(clienteA, 'uid-cliente-a', 'venda-orfa', { ...vendaDocA, id: 'venda-orfa', safraId: 'safra-b-1' }), false, 'Venda vinculada a safra inexistente/de outro usuário é bloqueada');
+assert.equal(evaluator.canCreateVenda(clienteA, 'uid-cliente-a', 'venda-neg', { ...vendaDocA, id: 'venda-neg', valorTotal: -10 }), false, 'Venda com valor negativo é bloqueada');
+assert.equal(evaluator.canCreateVenda(clienteB, 'uid-cliente-a', 'venda-hack', { ...vendaDocA, id: 'venda-hack' }), false, 'Cliente B não cria venda em Cliente A');
+assert.equal(evaluator.canUpdateVenda(clienteB, 'uid-cliente-a', 'venda-a-1', { ...vendaDocA, produto: 'Alterada' }, vendaDocA), false, 'Cliente B não altera venda do Cliente A');
+assert.equal(evaluator.canDeleteUserSubdoc(clienteB, 'uid-cliente-a', 'venda-a-1'), false, 'Cliente B não exclui venda do Cliente A');
+assert.equal(evaluator.canDeleteUserSubdoc(clienteA, 'uid-cliente-a', 'venda-a-1'), true, 'Cliente A exclui própria venda');
+
+assert.equal(evaluator.canCreateProducao(clienteA, 'uid-cliente-a', 'prod-a-1', producaoDocA), true, 'Cliente A cria produção válida');
+assert.equal(evaluator.canCreateProducao(clienteA, 'uid-cliente-a', 'prod-un', { ...producaoDocA, id: 'prod-un', unidade: 'balde' }), false, 'Produção com unidade fora do enum é bloqueada');
+assert.equal(evaluator.canCreateProducao(clienteB, 'uid-cliente-a', 'prod-hack', { ...producaoDocA, id: 'prod-hack' }), false, 'Cliente B não cria produção em Cliente A');
+assert.equal(evaluator.canUpdateProducao(clienteB, 'uid-cliente-a', 'prod-a-1', { ...producaoDocA, quantidade: 999 }, producaoDocA), false, 'Cliente B não altera produção do Cliente A');
+assert.equal(evaluator.canDeleteUserSubdoc(clienteB, 'uid-cliente-a', 'prod-a-1'), false, 'Cliente B não exclui produção do Cliente A');
+assert.equal(evaluator.canDeleteUserSubdoc(clienteBloqueado, 'uid-bloq', 'prod-1'), false, 'Bloqueado não exclui produção');
+console.log('✓ 10. Regras Etapa 3 (users/{uid}, vendas e producoes) e isolamento total A vs B validados');
+
+// 10. Validação de Etapa 4: metadados de migração assistida em users/{uid}
+assert.ok(
+  rulesContent.includes('migracaoLocalEm') && rulesContent.includes('migracaoLocalContagens'),
+  'firestore.rules deve validar migracaoLocalEm e migracaoLocalContagens'
+);
+assert.equal(
+  evaluator.canUpdateUsuario(
+    clienteA,
+    'uid-cliente-a',
+    {
+      ...userDocA,
+      migracaoLocalConcluida: true,
+      migracaoLocalEm: SERVER_TIME,
+      migracaoLocalContagens: {
+        safras: 2,
+        gastos: 5,
+        vendas: 3,
+        producoes: 4,
+        conflitos: 0,
+        ignorados: 1,
+      },
+      updatedAt: SERVER_TIME,
+    },
+    userDocA
+  ),
+  true,
+  'Cliente A liberado pode registrar metadados válidos de migração local'
+);
+assert.equal(
+  evaluator.canUpdateUsuario(
+    clienteA,
+    'uid-cliente-a',
+    {
+      ...userDocA,
+      migracaoLocalConcluida: true,
+      migracaoLocalEm: SERVER_TIME,
+      migracaoLocalContagens: {
+        safras: -1,
+        gastos: 0,
+        vendas: 0,
+        producoes: 0,
+        conflitos: 0,
+        ignorados: 0,
+      },
+      updatedAt: SERVER_TIME,
+    },
+    userDocA
+  ),
+  false,
+  'Contagem negativa em migracaoLocalContagens deve ser bloqueada'
+);
+assert.equal(
+  evaluator.canUpdateUsuario(
+    clienteA,
+    'uid-cliente-a',
+    {
+      ...userDocA,
+      migracaoLocalConcluida: true,
+      migracaoLocalEm: SERVER_TIME,
+      migracaoLocalContagens: {
+        safras: 1,
+        gastos: 0,
+        vendas: 0,
+        producoes: 0,
+        conflitos: 0,
+        ignorados: 0,
+        extra: 99,
+      },
+      updatedAt: SERVER_TIME,
+    },
+    userDocA
+  ),
+  false,
+  'Shadow field em migracaoLocalContagens deve ser bloqueado'
+);
+assert.equal(
+  evaluator.canUpdateUsuario(
+    clienteA,
+    'uid-cliente-a',
+    {
+      ...userDocA,
+      migracaoLocalConcluida: true,
+      migracaoLocalEm: '2026-12-21T10:00:00Z',
+      updatedAt: SERVER_TIME,
+    },
+    userDocA
+  ),
+  false,
+  'migracaoLocalEm falsificado diferente de timestamp/serverTimestamp deve ser bloqueado'
+);
+assert.equal(
+  evaluator.canUpdateUsuario(
+    clienteB,
+    'uid-cliente-a',
+    {
+      ...userDocA,
+      migracaoLocalConcluida: true,
+      migracaoLocalEm: SERVER_TIME,
+      updatedAt: SERVER_TIME,
+    },
+    userDocA
+  ),
+  false,
+  'Cliente B não pode marcar migração local na conta do Cliente A'
+);
+assert.equal(
+  evaluator.canUpdateUsuario(
+    clienteBloqueado,
+    'uid-bloq',
+    {
+      ...userDocA,
+      uid: 'uid-bloq',
+      email: 'cliente.bloqueado@gmail.com',
+      migracaoLocalConcluida: true,
+      migracaoLocalEm: SERVER_TIME,
+      updatedAt: SERVER_TIME,
+    },
+    { ...userDocA, uid: 'uid-bloq', email: 'cliente.bloqueado@gmail.com' }
+  ),
+  false,
+  'Cliente bloqueado não pode gravar metadados de migração'
+);
+console.log('✓ 11. Regras Etapa 4 (migracaoLocalEm e migracaoLocalContagens) e bloqueios validados');
+
+console.log('\n✅ TODOS OS TESTES DE REGRAS (ETAPA 1 + ETAPA 3 + ETAPA 4) PASSARAM COM SUCESSO!');

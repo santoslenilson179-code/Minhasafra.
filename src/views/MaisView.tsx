@@ -414,7 +414,7 @@ export const MaisView: React.FC<MaisViewProps> = ({
           <span>Dados Protegidos na Sua Conta</span>
         </div>
         <p className="text-base leading-relaxed text-[#F5F0E6] font-medium">
-          Seus registros agora são salvos na nuvem, separados exclusivamente para a sua conta. Você pode continuar baixando cópias de segurança (backup) quando quiser.
+          Seus registros são salvos na sua conta na nuvem, separados exclusivamente para você. Para abrir o aplicativo e carregar seus dados, é preciso internet. Você pode baixar cópias de segurança (backup) quando quiser.
         </p>
         <p className="text-xs text-[#D8CEB8]">
           Os registros antigos salvos neste aparelho continuam preservados e não são apagados automaticamente.

@@ -1,10 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  Firestore,
+  getFirestore,
+  initializeFirestore,
+  memoryLocalCache,
+} from 'firebase/firestore';
+import devFirebaseConfig from './devFirebaseFallback';
+import { resolveFirebaseConfig } from './firebaseConfigResolver';
 
 /**
- * Configurações comerciais iniciais da Etapa 1 (ainda não conectadas às telas do usuário).
+ * Configurações comerciais da aplicação.
  */
 export const APP_COMMERCE_CONFIG = {
   adminEmail: 'santoslenilson179@gmail.com',
@@ -13,9 +19,45 @@ export const APP_COMMERCE_CONFIG = {
   checkoutProvider: 'cakto' as const,
 };
 
+const hasMetaEnv = typeof import.meta.env !== 'undefined';
+
+const firebaseConfig = resolveFirebaseConfig({
+  isDev: hasMetaEnv ? Boolean(import.meta.env.DEV) : true,
+  env: {
+    VITE_FIREBASE_API_KEY: hasMetaEnv ? import.meta.env.VITE_FIREBASE_API_KEY : undefined,
+    VITE_FIREBASE_AUTH_DOMAIN: hasMetaEnv ? import.meta.env.VITE_FIREBASE_AUTH_DOMAIN : undefined,
+    VITE_FIREBASE_PROJECT_ID: hasMetaEnv ? import.meta.env.VITE_FIREBASE_PROJECT_ID : undefined,
+    VITE_FIREBASE_STORAGE_BUCKET: hasMetaEnv ? import.meta.env.VITE_FIREBASE_STORAGE_BUCKET : undefined,
+    VITE_FIREBASE_MESSAGING_SENDER_ID: hasMetaEnv ? import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID : undefined,
+    VITE_FIREBASE_APP_ID: hasMetaEnv ? import.meta.env.VITE_FIREBASE_APP_ID : undefined,
+    VITE_FIREBASE_DATABASE_ID: hasMetaEnv ? import.meta.env.VITE_FIREBASE_DATABASE_ID : undefined,
+  },
+  devFallback: devFirebaseConfig,
+});
+
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+/**
+ * Política de cache offline (Etapa 3):
+ * Usamos memoryLocalCache() por segurança multiusuário.
+ * Em aparelhos compartilhados, persistentLocalCache() grava documentos no IndexedDB
+ * do navegador e só permite limpar com terminate() + clearIndexedDbPersistence() + recarga
+ * (falhando se houver outra aba aberta). Com memoryLocalCache(), os dados ficam em cache
+ * apenas na memória da aba ativa e somem instantaneamente ao sair ou trocar de conta.
+ */
+function createSafeFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      { localCache: memoryLocalCache() },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createSafeFirestore();
 export const auth = getAuth(app);
 
 export enum OperationType {
@@ -68,17 +110,4 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
-}
-
-export async function testConnection(): Promise<boolean> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-      return false;
-    }
-    return true;
-  }
 }

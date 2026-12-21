@@ -8,9 +8,9 @@ interface SafrasModalProps {
   onClose: () => void;
   safras: Safra[];
   safraAtivaId: string | null;
-  onSelectSafra: (id: string) => void;
-  onCreateSafra: (safra: Omit<Safra, 'id' | 'createdAt' | 'ativa'>) => void;
-  onDeleteSafra: (id: string) => void;
+  onSelectSafra: (id: string) => void | Promise<void>;
+  onCreateSafra: (safra: Omit<Safra, 'id' | 'createdAt' | 'ativa'>) => void | Promise<void>;
+  onDeleteSafra: (id: string) => void | Promise<void>;
 }
 
 export const SafrasModal: React.FC<SafrasModalProps> = ({
@@ -28,32 +28,57 @@ export const SafrasModal: React.FC<SafrasModalProps> = ({
   const [dataInicio, setDataInicio] = useState(obterDataHojeISO());
   const [safraParaExcluir, setSafraParaExcluir] = useState<Safra | null>(null);
   const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSalvarNova = (e: React.FormEvent) => {
+  const handleSalvarNova = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (salvando) return;
     if (!nome.trim()) {
       setErro('Por favor, dê um nome para a safra.');
       return;
     }
 
-    onCreateSafra({
-      nome: nome.trim(),
-      produtoPrincipal: produtoPrincipal.trim() || 'Geral',
-      dataInicio,
-    });
-
-    setNome('');
-    setProdutoPrincipal('');
-    setModoCriacao(false);
+    setSalvando(true);
     setErro('');
+    try {
+      await onCreateSafra({
+        nome: nome.trim(),
+        produtoPrincipal: produtoPrincipal.trim() || 'Geral',
+        dataInicio,
+      });
+
+      setNome('');
+      setProdutoPrincipal('');
+      setModoCriacao(false);
+    } catch (err) {
+      setErro(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível criar a safra agora. Confira sua internet e tente novamente.'
+      );
+    } finally {
+      setSalvando(false);
+    }
   };
 
-  const handleConfirmarExcluir = () => {
-    if (safraParaExcluir) {
-      onDeleteSafra(safraParaExcluir.id);
+  const handleConfirmarExcluir = async () => {
+    if (!safraParaExcluir || salvando) return;
+    setSalvando(true);
+    setErro('');
+    try {
+      await onDeleteSafra(safraParaExcluir.id);
       setSafraParaExcluir(null);
+    } catch (err) {
+      setErro(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível excluir a safra agora. Confira sua internet e tente novamente.'
+      );
+      setSafraParaExcluir(null);
+    } finally {
+      setSalvando(false);
     }
   };
 
@@ -80,14 +105,24 @@ export const SafrasModal: React.FC<SafrasModalProps> = ({
         <div className="p-5 overflow-y-auto space-y-4">
           {!modoCriacao ? (
             <>
+              {erro && (
+                <div className="p-3 bg-[#C86F42]/20 text-[#F5F0E6] text-sm font-semibold rounded-xl border border-[#C86F42]">
+                  {erro}
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm text-[#D8CEB8] font-medium">
                   Toque na safra para gerenciar:
                 </p>
                 <button
                   id="btn-abrir-nova-safra"
-                  onClick={() => setModoCriacao(true)}
-                  className="min-h-[46px] flex items-center gap-2 px-4 py-2 bg-[#C86F42] hover:bg-[#b86134] text-[#F5F0E6] rounded-xl text-sm font-bold transition shadow-sm"
+                  disabled={salvando}
+                  onClick={() => {
+                    setErro('');
+                    setModoCriacao(true);
+                  }}
+                  className="min-h-[46px] flex items-center gap-2 px-4 py-2 bg-[#C86F42] hover:bg-[#b86134] disabled:opacity-60 text-[#F5F0E6] rounded-xl text-sm font-bold transition shadow-sm"
                 >
                   <Plus className="w-4 h-4" />
                   <span>+ Nova Safra</span>
@@ -108,11 +143,24 @@ export const SafrasModal: React.FC<SafrasModalProps> = ({
                       }`}
                     >
                       <button
-                        onClick={() => {
-                          onSelectSafra(safra.id);
-                          onClose();
+                        disabled={salvando}
+                        onClick={async () => {
+                          setSalvando(true);
+                          setErro('');
+                          try {
+                            await onSelectSafra(safra.id);
+                            onClose();
+                          } catch (err) {
+                            setErro(
+                              err instanceof Error && err.message
+                                ? err.message
+                                : 'Não foi possível trocar de safra agora.'
+                            );
+                          } finally {
+                            setSalvando(false);
+                          }
                         }}
-                        className="flex-1 text-left"
+                        className="flex-1 text-left disabled:opacity-60"
                       >
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-[#F5F0E6] text-lg">
@@ -141,11 +189,24 @@ export const SafrasModal: React.FC<SafrasModalProps> = ({
                           </div>
                         ) : (
                           <button
-                            onClick={() => {
-                              onSelectSafra(safra.id);
-                              onClose();
+                            disabled={salvando}
+                            onClick={async () => {
+                              setSalvando(true);
+                              setErro('');
+                              try {
+                                await onSelectSafra(safra.id);
+                                onClose();
+                              } catch (err) {
+                                setErro(
+                                  err instanceof Error && err.message
+                                    ? err.message
+                                    : 'Não foi possível ativar a safra agora.'
+                                );
+                              } finally {
+                                setSalvando(false);
+                              }
                             }}
-                            className="px-3.5 py-2 bg-[#354A37] hover:bg-[#354A37]/80 text-[#F5F0E6] text-sm font-bold rounded-xl transition border border-[#354A37]"
+                            className="px-3.5 py-2 bg-[#354A37] hover:bg-[#354A37]/80 disabled:opacity-60 text-[#F5F0E6] text-sm font-bold rounded-xl transition border border-[#354A37]"
                           >
                             Ativar
                           </button>
@@ -274,9 +335,10 @@ export const SafrasModal: React.FC<SafrasModalProps> = ({
                 <button
                   id="btn-salvar-nova-safra"
                   type="submit"
-                  className="flex-1 min-h-[54px] py-3.5 bg-[#C86F42] hover:bg-[#b86134] text-[#F5F0E6] rounded-2xl font-bold text-base shadow-md transition border border-[#C86F42]"
+                  disabled={salvando}
+                  className="flex-1 min-h-[54px] py-3.5 bg-[#C86F42] hover:bg-[#b86134] disabled:opacity-60 text-[#F5F0E6] rounded-2xl font-bold text-base shadow-md transition border border-[#C86F42]"
                 >
-                  Criar Safra
+                  {salvando ? 'Salvando...' : 'Criar Safra'}
                 </button>
               </div>
             </form>
@@ -297,11 +359,12 @@ export const SafrasModal: React.FC<SafrasModalProps> = ({
               <div className="flex flex-col gap-2.5 pt-2">
                 <button
                   id="btn-confirmar-excluir-safra"
+                  disabled={salvando}
                   onClick={handleConfirmarExcluir}
-                  className="w-full min-h-[52px] py-3 bg-[#E05345] hover:bg-[#cc4234] text-[#F5F0E6] rounded-2xl font-bold text-base shadow-md transition flex items-center justify-center gap-2"
+                  className="w-full min-h-[52px] py-3 bg-[#E05345] hover:bg-[#cc4234] disabled:opacity-60 text-[#F5F0E6] rounded-2xl font-bold text-base shadow-md transition flex items-center justify-center gap-2"
                 >
                   <Trash2 className="w-5 h-5" />
-                  <span>SIM, EXCLUIR SAFRA</span>
+                  <span>{salvando ? 'EXCLUINDO...' : 'SIM, EXCLUIR SAFRA'}</span>
                 </button>
                 <button
                   onClick={() => setSafraParaExcluir(null)}

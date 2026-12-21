@@ -17,11 +17,11 @@ interface HistoricoViewProps {
   vendas: Venda[];
   producoes: Producao[];
   onEditarGasto: (gasto: Gasto) => void;
-  onExcluirGasto: (id: string) => void;
+  onExcluirGasto: (id: string) => void | Promise<void>;
   onEditarVenda: (venda: Venda) => void;
-  onExcluirVenda: (id: string) => void;
+  onExcluirVenda: (id: string) => void | Promise<void>;
   onEditarProducao: (producao: Producao) => void;
-  onExcluirProducao: (id: string) => void;
+  onExcluirProducao: (id: string) => void | Promise<void>;
 }
 
 type FiltroHistorico = 'todos' | 'gastos' | 'vendas' | 'producao';
@@ -53,6 +53,8 @@ export const HistoricoView: React.FC<HistoricoViewProps> = ({
     tipo: 'gasto' | 'venda' | 'producao';
     descricao: string;
   } | null>(null);
+  const [excluindo, setExcluindo] = useState(false);
+  const [erroExclusao, setErroExclusao] = useState('');
 
   // Unifica todos os lançamentos
   const todosItens: ItemHistoricoUnificado[] = [
@@ -130,16 +132,28 @@ export const HistoricoView: React.FC<HistoricoViewProps> = ({
     }
   }
 
-  const handleConfirmarExclusao = () => {
-    if (!itemParaExcluir) return;
-    if (itemParaExcluir.tipo === 'gasto') {
-      onExcluirGasto(itemParaExcluir.id);
-    } else if (itemParaExcluir.tipo === 'venda') {
-      onExcluirVenda(itemParaExcluir.id);
-    } else if (itemParaExcluir.tipo === 'producao') {
-      onExcluirProducao(itemParaExcluir.id);
+  const handleConfirmarExclusao = async () => {
+    if (!itemParaExcluir || excluindo) return;
+    setExcluindo(true);
+    setErroExclusao('');
+    try {
+      if (itemParaExcluir.tipo === 'gasto') {
+        await onExcluirGasto(itemParaExcluir.id);
+      } else if (itemParaExcluir.tipo === 'venda') {
+        await onExcluirVenda(itemParaExcluir.id);
+      } else if (itemParaExcluir.tipo === 'producao') {
+        await onExcluirProducao(itemParaExcluir.id);
+      }
+      setItemParaExcluir(null);
+    } catch (err) {
+      setErroExclusao(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível excluir este registro agora. Confira sua internet e tente novamente.'
+      );
+    } finally {
+      setExcluindo(false);
     }
-    setItemParaExcluir(null);
   };
 
   return (
@@ -530,23 +544,33 @@ export const HistoricoView: React.FC<HistoricoViewProps> = ({
               <p className="text-sm text-[#F5F0E6] font-bold bg-[#14251C] border border-[#354A37] p-3 rounded-xl mt-3 leading-relaxed">
                 {itemParaExcluir.descricao}
               </p>
+              {erroExclusao && (
+                <p className="text-sm text-[#EF4444] font-bold bg-[#DC4C4C]/15 border border-[#DC4C4C] p-3 rounded-xl mt-3 leading-relaxed">
+                  {erroExclusao}
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 id="btn-cancelar-exclusao"
-                onClick={() => setItemParaExcluir(null)}
-                className="py-3.5 bg-[#14251C] text-[#F5F0E6] border border-[#354A37] rounded-xl font-bold text-base hover:bg-[#354A37] transition min-h-[52px]"
+                disabled={excluindo}
+                onClick={() => {
+                  setErroExclusao('');
+                  setItemParaExcluir(null);
+                }}
+                className="py-3.5 bg-[#14251C] text-[#F5F0E6] border border-[#354A37] rounded-xl font-bold text-base hover:bg-[#354A37] disabled:opacity-60 transition min-h-[52px]"
               >
                 CANCELAR
               </button>
               <button
                 id="btn-confirmar-exclusao"
+                disabled={excluindo}
                 onClick={handleConfirmarExclusao}
-                className="py-3.5 bg-[#DC4C4C] hover:bg-[#DC4C4C]/90 text-white rounded-xl font-bold text-base shadow-md transition flex items-center justify-center gap-1.5 min-h-[52px]"
+                className="py-3.5 bg-[#DC4C4C] hover:bg-[#DC4C4C]/90 disabled:opacity-60 text-white rounded-xl font-bold text-base shadow-md transition flex items-center justify-center gap-1.5 min-h-[52px]"
               >
-                <span>🗑️</span>
-                <span>EXCLUIR</span>
+                <span>{excluindo ? '⏳' : '🗑️'}</span>
+                <span>{excluindo ? 'EXCLUINDO...' : 'EXCLUIR'}</span>
               </button>
             </div>
           </div>

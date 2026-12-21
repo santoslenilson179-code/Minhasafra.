@@ -138,9 +138,25 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidContagemInt(val) {
+      return val is int && val >= 0 && val <= 100000;
+    }
+
+    function isValidMigracaoContagens(m) {
+      return m is map
+        && m.keys().hasAll(['safras', 'gastos', 'vendas', 'producoes', 'conflitos', 'ignorados'])
+        && m.keys().hasOnly(['safras', 'gastos', 'vendas', 'producoes', 'conflitos', 'ignorados'])
+        && isValidContagemInt(m.safras)
+        && isValidContagemInt(m.gastos)
+        && isValidContagemInt(m.vendas)
+        && isValidContagemInt(m.producoes)
+        && isValidContagemInt(m.conflitos)
+        && isValidContagemInt(m.ignorados);
+    }
+
     function isValidUsuario(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'onboardingConcluido', 'migracaoLocalConcluida', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'nome', 'safraAtivaId', 'onboardingConcluido', 'migracaoLocalConcluida', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'nome', 'safraAtivaId', 'onboardingConcluido', 'migracaoLocalConcluida', 'migracaoLocalEm', 'migracaoLocalContagens', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == uid
         && data.uid == request.auth.uid
@@ -150,6 +166,8 @@ service cloud.firestore {
         && (!('safraAtivaId' in data) || isValidId(data.safraAtivaId))
         && data.onboardingConcluido is bool
         && data.migracaoLocalConcluida is bool
+        && (!('migracaoLocalEm' in data) || data.migracaoLocalEm is timestamp)
+        && (!('migracaoLocalContagens' in data) || isValidMigracaoContagens(data.migracaoLocalContagens))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -326,6 +344,8 @@ service cloud.firestore {
           'safraAtivaId',
           'onboardingConcluido',
           'migracaoLocalConcluida',
+          'migracaoLocalEm',
+          'migracaoLocalContagens',
           'updatedAt'
         ])
         && hasActiveLiberacao();

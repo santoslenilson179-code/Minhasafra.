@@ -3,9 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { User } from 'firebase/auth';
 import { TabType, Safra, Gasto, Venda, Producao } from './types';
-import { StorageService } from './services/storage';
+import {
+  CloudStorageService,
+  getActiveCloudUid,
+  ordenarPorDataDesc,
+  revalidarAcessoNoServidor,
+  traduzirErroNuvem,
+} from './services/cloudStorage';
+import { abrirDadosComRetentativaSegura } from './services/cloudLoadRetry';
 import {
   calcularTotalGastos,
   calcularTotalVendas,
@@ -22,6 +30,11 @@ import { SafrasModal } from './components/SafrasModal';
 import { OnboardingModal } from './components/OnboardingModal';
 import { RelatorioWhatsappModal } from './components/RelatorioWhatsappModal';
 import { CalculadoraLucroModal } from './components/CalculadoraLucroModal';
+import { MigracaoLocalModal } from './components/MigracaoLocalModal';
+import {
+  DadosLocaisLeitura,
+  lerDadosLocaisParaMigracao,
+} from './services/localMigration';
 import { HomeView } from './views/HomeView';
 import { RegistrosView } from './views/RegistrosView';
 import { ResultadoView } from './views/ResultadoView';
@@ -31,7 +44,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { LoginView } from './views/LoginView';
 import { AcessoPendenteView } from './views/AcessoPendenteView';
 import { AdminLiberacoesView } from './views/AdminLiberacoesView';
-import { Sprout } from 'lucide-react';
+import { Sprout, AlertTriangle, RefreshCw, LogOut } from 'lucide-react';
 
 interface AppErrorBoundaryState {
   hasError: boolean;
@@ -74,15 +87,30 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
-function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void }) {
+interface AppContentProps {
+  user: User;
+  onAbrirPainelAdmin?: () => void;
+}
+
+function AppContent({ user, onAbrirPainelAdmin }: AppContentProps) {
+  const { sair, recarregarAcesso } = useAuth();
+  const uid = user.uid;
+  const emailUsuario = user.email || '';
+  const mountedUidRef = useRef(uid);
+
   const [currentTab, setCurrentTab] = useState<TabType>('inicio');
   const [safras, setSafras] = useState<Safra[]>([]);
   const [safraAtivaId, setSafraAtivaId] = useState<string | null>(null);
 
-  // Dados brutos de todos os lançamentos
+  // Dados brutos de todos os lançamentos da conta na nuvem
   const [todosGastos, setTodosGastos] = useState<Gasto[]>([]);
   const [todasVendas, setTodasVendas] = useState<Venda[]>([]);
   const [todasProducoes, setTodasProducoes] = useState<Producao[]>([]);
+
+  // Estados de carregamento / erro da nuvem
+  const [carregandoDados, setCarregandoDados] = useState(true);
+  const [mensagemCarregamento, setMensagemCarregamento] = useState('Carregando seus dados...');
+  const [erroCarregamento, setErroCarregamento] = useState<string | null>(null);
 
   // Estados dos Modais
   const [modalGastoAberto, setModalGastoAberto] = useState(false);
@@ -99,26 +127,98 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
   const [modalWhatsappAberto, setModalWhatsappAberto] = useState(false);
   const [modalCalculadoraAberto, setModalCalculadoraAberto] = useState(false);
 
-  // Carregar dados iniciais do Storage
-  const carregarDados = useCallback(() => {
-    const s = StorageService.getSafras();
-    const ativaId = StorageService.getSafraAtivaId();
-    setSafras(s);
-    setSafraAtivaId(ativaId);
-
-    setTodosGastos(StorageService.getGastos());
-    setTodasVendas(StorageService.getVendas());
-    setTodasProducoes(StorageService.getProducoes());
-
-    // Verifica se é primeiro acesso para onboarding
-    const onboardingFeito = StorageService.getOnboardingConcluido();
-    if (!onboardingFeito) {
-      setModalOnboardingAberto(true);
-    }
-  }, []);
+  // Estado da migração assistida local -> nuvem (Etapa 4)
+  const [migracaoLocalConcluida, setMigracaoLocalConcluida] = useState(false);
+  const [onboardingConcluido, setOnboardingConcluido] = useState(true);
+  const [dadosLocaisMigracao, setDadosLocaisMigracao] = useState<DadosLocaisLeitura | null>(null);
+  const [modalMigracaoAberto, setModalMigracaoAberto] = useState(false);
+  const recusouMigracaoRef = useRef(false);
 
   useEffect(() => {
-    carregarDados();
+    mountedUidRef.current = uid;
+    return () => {
+      mountedUidRef.current = '';
+    };
+  }, [uid]);
+
+  const sessaoAindaValida = useCallback(() => {
+    return mountedUidRef.current === uid && getActiveCloudUid() === uid;
+  }, [uid]);
+
+  // Carregar dados do Cloud Firestore somente para o UID autenticado e liberado,
+  // com nova tentativa automática segura para erros transitórios na primeira abertura.
+  const carregarDados = useCallback(async () => {
+    setCarregandoDados(true);
+    setMensagemCarregamento('Carregando seus dados...');
+    setErroCarregamento(null);
+    const isCancelled = () => mountedUidRef.current !== uid;
+
+    try {
+      const resultado = await abrirDadosComRetentativaSegura({
+        executarLeitura: () => CloudStorageService.carregarDados(uid, emailUsuario),
+        revalidarAcesso: () => revalidarAcessoNoServidor(uid, emailUsuario),
+        isCancelled,
+        onNovaTentativa: () => {
+          if (!isCancelled()) {
+            setMensagemCarregamento('Confirmando seu acesso e carregando seus dados...');
+          }
+        },
+      });
+
+      if (isCancelled() || resultado.status === 'cancelado') {
+        return;
+      }
+
+      if (resultado.status === 'revogado') {
+        setSafras([]);
+        setSafraAtivaId(null);
+        setTodosGastos([]);
+        setTodasVendas([]);
+        setTodasProducoes([]);
+        await recarregarAcesso();
+        return;
+      }
+
+      const dados = resultado.dados;
+      setSafras(dados.safras);
+      setSafraAtivaId(dados.safraAtivaId);
+      setTodosGastos(dados.gastos);
+      setTodasVendas(dados.vendas);
+      setTodasProducoes(dados.producoes);
+      setOnboardingConcluido(dados.onboardingConcluido);
+      setMigracaoLocalConcluida(dados.migracaoLocalConcluida);
+
+      const locais = lerDadosLocaisParaMigracao();
+      setDadosLocaisMigracao(locais);
+
+      const deveOferecerMigracao =
+        !dados.migracaoLocalConcluida &&
+        locais.temDadosRelevantes &&
+        !recusouMigracaoRef.current;
+
+      if (deveOferecerMigracao) {
+        setModalMigracaoAberto(true);
+      } else if (!dados.onboardingConcluido) {
+        setModalOnboardingAberto(true);
+      }
+    } catch (error) {
+      if (isCancelled()) return;
+      console.error('Erro ao carregar dados da nuvem após tentativas automáticas:', error);
+      setSafras([]);
+      setSafraAtivaId(null);
+      setTodosGastos([]);
+      setTodasVendas([]);
+      setTodasProducoes([]);
+      setErroCarregamento(traduzirErroNuvem(error));
+    } finally {
+      if (!isCancelled()) {
+        setCarregandoDados(false);
+      }
+    }
+  }, [uid, emailUsuario, recarregarAcesso]);
+
+  useEffect(() => {
+    void carregarDados();
   }, [carregarDados]);
 
   // Safra ativa atual
@@ -155,18 +255,34 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
   );
 
   // --- HANDLERS: GASTOS ---
-  const handleSalvarGasto = (dados: Omit<Gasto, 'id' | 'createdAt'>, idParaEditar?: string) => {
-    if (idParaEditar) {
-      StorageService.atualizarGasto(idParaEditar, dados);
-    } else {
-      StorageService.adicionarGasto(dados);
+  const handleSalvarGasto = async (dados: Omit<Gasto, 'id' | 'createdAt'>, idParaEditar?: string) => {
+    try {
+      const salvo = await CloudStorageService.salvarGasto(uid, dados, idParaEditar);
+      if (!sessaoAindaValida()) return;
+      setTodosGastos(prev => {
+        if (idParaEditar) {
+          const existente = prev.find(g => g.id === idParaEditar);
+          const atualizado: Gasto = {
+            ...salvo,
+            createdAt: existente?.createdAt || salvo.createdAt,
+          };
+          return ordenarPorDataDesc(prev.map(g => (g.id === idParaEditar ? atualizado : g)));
+        }
+        return ordenarPorDataDesc([salvo, ...prev]);
+      });
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
     }
-    setTodosGastos(StorageService.getGastos());
   };
 
-  const handleExcluirGasto = (id: string) => {
-    StorageService.excluirGasto(id);
-    setTodosGastos(StorageService.getGastos());
+  const handleExcluirGasto = async (id: string) => {
+    try {
+      await CloudStorageService.excluirGasto(uid, id);
+      if (!sessaoAindaValida()) return;
+      setTodosGastos(prev => prev.filter(g => g.id !== id));
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
   const handleAbrirEditarGasto = (gasto: Gasto) => {
@@ -175,18 +291,34 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
   };
 
   // --- HANDLERS: VENDAS ---
-  const handleSalvarVenda = (dados: Omit<Venda, 'id' | 'createdAt'>, idParaEditar?: string) => {
-    if (idParaEditar) {
-      StorageService.atualizarVenda(idParaEditar, dados);
-    } else {
-      StorageService.adicionarVenda(dados);
+  const handleSalvarVenda = async (dados: Omit<Venda, 'id' | 'createdAt'>, idParaEditar?: string) => {
+    try {
+      const salva = await CloudStorageService.salvarVenda(uid, dados, idParaEditar);
+      if (!sessaoAindaValida()) return;
+      setTodasVendas(prev => {
+        if (idParaEditar) {
+          const existente = prev.find(v => v.id === idParaEditar);
+          const atualizada: Venda = {
+            ...salva,
+            createdAt: existente?.createdAt || salva.createdAt,
+          };
+          return ordenarPorDataDesc(prev.map(v => (v.id === idParaEditar ? atualizada : v)));
+        }
+        return ordenarPorDataDesc([salva, ...prev]);
+      });
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
     }
-    setTodasVendas(StorageService.getVendas());
   };
 
-  const handleExcluirVenda = (id: string) => {
-    StorageService.excluirVenda(id);
-    setTodasVendas(StorageService.getVendas());
+  const handleExcluirVenda = async (id: string) => {
+    try {
+      await CloudStorageService.excluirVenda(uid, id);
+      if (!sessaoAindaValida()) return;
+      setTodasVendas(prev => prev.filter(v => v.id !== id));
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
   const handleAbrirEditarVenda = (venda: Venda) => {
@@ -195,18 +327,37 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
   };
 
   // --- HANDLERS: PRODUÇÃO ---
-  const handleSalvarProducao = (dados: Omit<Producao, 'id' | 'createdAt'>, idParaEditar?: string) => {
-    if (idParaEditar) {
-      StorageService.atualizarProducao(idParaEditar, dados);
-    } else {
-      StorageService.adicionarProducao(dados);
+  const handleSalvarProducao = async (
+    dados: Omit<Producao, 'id' | 'createdAt'>,
+    idParaEditar?: string
+  ) => {
+    try {
+      const salva = await CloudStorageService.salvarProducao(uid, dados, idParaEditar);
+      if (!sessaoAindaValida()) return;
+      setTodasProducoes(prev => {
+        if (idParaEditar) {
+          const existente = prev.find(p => p.id === idParaEditar);
+          const atualizada: Producao = {
+            ...salva,
+            createdAt: existente?.createdAt || salva.createdAt,
+          };
+          return ordenarPorDataDesc(prev.map(p => (p.id === idParaEditar ? atualizada : p)));
+        }
+        return ordenarPorDataDesc([salva, ...prev]);
+      });
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
     }
-    setTodasProducoes(StorageService.getProducoes());
   };
 
-  const handleExcluirProducao = (id: string) => {
-    StorageService.excluirProducao(id);
-    setTodasProducoes(StorageService.getProducoes());
+  const handleExcluirProducao = async (id: string) => {
+    try {
+      await CloudStorageService.excluirProducao(uid, id);
+      if (!sessaoAindaValida()) return;
+      setTodasProducoes(prev => prev.filter(p => p.id !== id));
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
   const handleAbrirEditarProducao = (producao: Producao) => {
@@ -215,26 +366,62 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
   };
 
   // --- HANDLERS: SAFRAS ---
-  const handleSelecionarSafra = (id: string) => {
-    StorageService.setSafraAtivaId(id);
-    setSafraAtivaId(id);
-    setSafras(StorageService.getSafras());
+  const handleSelecionarSafra = async (id: string) => {
+    try {
+      const atualizadas = await CloudStorageService.selecionarSafraAtiva(uid, id, safras);
+      if (!sessaoAindaValida()) return;
+      setSafras(atualizadas);
+      setSafraAtivaId(id);
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
-  const handleCriarSafra = (dados: Omit<Safra, 'id' | 'createdAt' | 'ativa'>) => {
-    const nova = StorageService.criarSafra(dados);
-    setSafraAtivaId(nova.id);
-    setSafras(StorageService.getSafras());
+  const handleCriarSafra = async (dados: Omit<Safra, 'id' | 'createdAt' | 'ativa'>) => {
+    try {
+      const { novaSafra, safrasAtualizadas } = await CloudStorageService.criarSafra(
+        uid,
+        dados,
+        safras
+      );
+      if (!sessaoAindaValida()) return;
+      setSafras(safrasAtualizadas);
+      setSafraAtivaId(novaSafra.id);
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
-  const handleExcluirSafra = (id: string) => {
-    StorageService.excluirSafra(id);
-    carregarDados();
+  const handleExcluirSafra = async (id: string) => {
+    try {
+      const res = await CloudStorageService.excluirSafra(
+        uid,
+        id,
+        safras,
+        todosGastos,
+        todasVendas,
+        todasProducoes
+      );
+      if (!sessaoAindaValida()) return;
+      setSafras(res.safras);
+      setSafraAtivaId(res.safraAtivaId);
+      setTodosGastos(res.gastos);
+      setTodasVendas(res.vendas);
+      setTodasProducoes(res.producoes);
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
   // --- BACKUP & APAGAR ---
   const handleExportarBackup = () => {
-    const jsonStr = StorageService.exportarBackup();
+    const jsonStr = CloudStorageService.exportarBackup({
+      safras,
+      safraAtivaId,
+      gastos: todosGastos,
+      vendas: todasVendas,
+      producoes: todasProducoes,
+    });
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -247,24 +434,124 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
     URL.revokeObjectURL(url);
   };
 
-  const handleImportarBackup = (jsonContent: string) => {
-    const resultado = StorageService.importarBackup(jsonContent);
-    if (resultado.success) {
-      carregarDados();
+  const handleImportarBackup = async (jsonContent: string) => {
+    const res = await CloudStorageService.importarBackup(uid, jsonContent, {
+      safras,
+      gastos: todosGastos,
+      vendas: todasVendas,
+      producoes: todasProducoes,
+    });
+    if (res.success) {
+      await carregarDados();
     }
-    return resultado;
+    return res;
   };
 
-  const handleApagarTodosDados = () => {
-    StorageService.apagarTodosOsDados();
-    carregarDados();
-    setCurrentTab('inicio');
+  const handleApagarTodosDados = async () => {
+    try {
+      await CloudStorageService.apagarTodosOsDados(
+        uid,
+        safras,
+        todosGastos,
+        todasVendas,
+        todasProducoes
+      );
+      if (!sessaoAindaValida()) return;
+      await carregarDados();
+      setCurrentTab('inicio');
+    } catch (error) {
+      throw new Error(traduzirErroNuvem(error));
+    }
   };
 
   const handleFecharOnboarding = () => {
-    StorageService.setOnboardingConcluido(true);
     setModalOnboardingAberto(false);
+    setOnboardingConcluido(true);
+    void CloudStorageService.setOnboardingConcluido(uid, true).catch(() => {
+      // Não bloqueia o uso caso a conexão oscile ao fechar o guia
+    });
   };
+
+  const handleAgoraNaoMigracao = () => {
+    recusouMigracaoRef.current = true;
+    setModalMigracaoAberto(false);
+    if (!onboardingConcluido) {
+      setModalOnboardingAberto(true);
+    }
+  };
+
+  const handleMigracaoConcluida = async () => {
+    setModalMigracaoAberto(false);
+    setMigracaoLocalConcluida(true);
+    await carregarDados();
+    if (!onboardingConcluido) {
+      setModalOnboardingAberto(true);
+    }
+  };
+
+  const temDadosLocaisParaImportar =
+    !migracaoLocalConcluida && Boolean(dadosLocaisMigracao?.temDadosRelevantes);
+
+  const nuvemJaTinhaDados =
+    todosGastos.length > 0 ||
+    todasVendas.length > 0 ||
+    todasProducoes.length > 0 ||
+    safras.some(
+      s =>
+        !(
+          s.id === 'safra-inicial-1' &&
+          s.nome.trim() === 'Safra Principal' &&
+          s.produtoPrincipal.trim() === 'Geral'
+        )
+    );
+
+  if (carregandoDados) {
+    return (
+      <div className="min-h-screen bg-[#14251C] text-[#F5F0E6] flex flex-col items-center justify-center p-6 text-center space-y-4">
+        <div className="w-16 h-16 rounded-2xl bg-[#20382A] border-2 border-[#354A37] flex items-center justify-center animate-pulse">
+          <Sprout className="w-9 h-9 text-[#D9AD5B]" />
+        </div>
+        <div className="space-y-1">
+          <p className="text-xl font-bold text-[#F5F0E6]">Minha Safra</p>
+          <p className="text-sm sm:text-base text-[#D8CEB8]">{mensagemCarregamento}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (erroCarregamento) {
+    return (
+      <div className="min-h-screen bg-[#14251C] text-[#F5F0E6] flex items-center justify-center p-5">
+        <div className="max-w-sm w-full bg-[#20382A] rounded-3xl p-6 border-2 border-[#DC4C4C]/60 text-center space-y-4 shadow-xl">
+          <div className="w-14 h-14 rounded-2xl bg-[#14251C] border border-[#DC4C4C]/60 text-[#EF4444] flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-xl font-bold text-[#F5F0E6]">Não foi possível abrir seus dados</h2>
+            <p className="text-sm text-[#D8CEB8] leading-relaxed">{erroCarregamento}</p>
+          </div>
+          <div className="space-y-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void carregarDados()}
+              className="w-full min-h-[52px] py-3 bg-[#C86F42] hover:bg-[#b86134] text-[#F5F0E6] rounded-2xl font-bold text-base flex items-center justify-center gap-2 transition"
+            >
+              <RefreshCw className="w-5 h-5" />
+              <span>Tentar novamente</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void sair()}
+              className="w-full min-h-[48px] py-2.5 bg-[#14251C] hover:bg-[#354A37] text-[#D8CEB8] rounded-2xl font-bold text-sm border border-[#354A37] flex items-center justify-center gap-2 transition"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sair da conta</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#14251C] text-[#F5F0E6] flex flex-col font-sans antialiased selection:bg-[#C86F42]/40">
@@ -365,6 +652,8 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
             onAbrirRelatorioWhatsapp={() => setModalWhatsappAberto(true)}
             onAbrirCalculadoraLucros={() => setModalCalculadoraAberto(true)}
             onAbrirPainelAdmin={onAbrirPainelAdmin}
+            temDadosLocaisParaImportar={temDadosLocaisParaImportar}
+            onAbrirMigracaoLocal={() => setModalMigracaoAberto(true)}
           />
         )}
       </main>
@@ -464,12 +753,25 @@ function AppContent({ onAbrirPainelAdmin }: { onAbrirPainelAdmin?: () => void })
           }}
         />
       )}
+
+      {/* Modal Migração Assistida Local -> Nuvem (Etapa 4) */}
+      {dadosLocaisMigracao && (
+        <MigracaoLocalModal
+          isOpen={modalMigracaoAberto}
+          uid={uid}
+          emailUsuario={emailUsuario}
+          dadosLocais={dadosLocaisMigracao}
+          nuvemJaTinhaDados={nuvemJaTinhaDados}
+          onAgoraNao={handleAgoraNaoMigracao}
+          onConcluido={handleMigracaoConcluida}
+        />
+      )}
     </div>
   );
 }
 
 function AppGate() {
-  const { user, authReady, isAdmin, accessStatus } = useAuth();
+  const { user, authReady, isAdmin, liberacao, accessStatus, accessConfirmedUid } = useAuth();
   const [mostrarPainelAdmin, setMostrarPainelAdmin] = useState(false);
 
   if (!authReady || accessStatus === 'carregando') {
@@ -494,7 +796,13 @@ function AppGate() {
     return <LoginView />;
   }
 
-  if (accessStatus !== 'liberado') {
+  const acessoLiberadoConfirmado =
+    user.emailVerified === true &&
+    accessStatus === 'liberado' &&
+    accessConfirmedUid === user.uid &&
+    liberacao?.status === 'ativo';
+
+  if (!acessoLiberadoConfirmado) {
     return (
       <AcessoPendenteView
         onAbrirPainelAdmin={isAdmin ? () => setMostrarPainelAdmin(true) : undefined}
@@ -504,6 +812,8 @@ function AppGate() {
 
   return (
     <AppContent
+      key={user.uid}
+      user={user}
       onAbrirPainelAdmin={isAdmin ? () => setMostrarPainelAdmin(true) : undefined}
     />
   );

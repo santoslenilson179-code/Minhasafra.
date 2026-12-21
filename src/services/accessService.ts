@@ -91,6 +91,25 @@ export async function verificarAdminPorUid(uid: string): Promise<boolean> {
 }
 
 /**
+ * Consulta somente o documento de liberação do próprio e-mail verificado direto no servidor.
+ * Usada para revalidação de acesso e antes de novas tentativas automáticas.
+ */
+export async function consultarMinhaLiberacaoServidor(email: string): Promise<Liberacao | null> {
+  const emailNorm = normalizarEmail(email);
+  if (!isEmailValido(emailNorm)) return null;
+
+  const path = `liberacoes/${emailNorm}`;
+  try {
+    const ref = doc(db, 'liberacoes', emailNorm);
+    const snap = await getDocFromServer(ref);
+    if (!snap.exists()) return null;
+    return snap.data() as Liberacao;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
  * Consulta somente o documento de liberação do próprio e-mail verificado.
  */
 export async function consultarMinhaLiberacao(email: string): Promise<Liberacao | null> {
@@ -103,7 +122,11 @@ export async function consultarMinhaLiberacao(email: string): Promise<Liberacao 
     let snap;
     try {
       snap = await getDocFromServer(ref);
-    } catch {
+    } catch (serverErr) {
+      const msg = serverErr instanceof Error ? serverErr.message.toLowerCase() : String(serverErr).toLowerCase();
+      if (msg.includes('permission') || msg.includes('insufficient')) {
+        throw serverErr;
+      }
       snap = await getDoc(ref);
     }
     if (!snap.exists()) return null;

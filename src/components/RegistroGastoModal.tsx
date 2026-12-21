@@ -8,7 +8,7 @@ interface RegistroGastoModalProps {
   onClose: () => void;
   safraId: string;
   safraNome: string;
-  onSave: (gasto: Omit<Gasto, 'id' | 'createdAt'>, idParaEditar?: string) => void;
+  onSave: (gasto: Omit<Gasto, 'id' | 'createdAt'>, idParaEditar?: string) => void | Promise<void>;
   gastoParaEditar?: Gasto | null;
 }
 
@@ -40,6 +40,7 @@ export const RegistroGastoModal: React.FC<RegistroGastoModalProps> = ({
   const [data, setData] = useState(obterDataHojeISO());
   const [hora, setHora] = useState(obterHoraAtual());
   const [erro, setErro] = useState('');
+  const [salvando, setSalvando] = useState(false);
   const [sucesso, setSucesso] = useState(false);
 
   useEffect(() => {
@@ -57,13 +58,15 @@ export const RegistroGastoModal: React.FC<RegistroGastoModalProps> = ({
       setHora(obterHoraAtual());
     }
     setErro('');
+    setSalvando(false);
     setSucesso(false);
   }, [gastoParaEditar, isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSalvar = (e: React.FormEvent) => {
+  const handleSalvar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (salvando || sucesso) return;
     setErro('');
 
     const valorNumerico = parseValorMoeda(valorTexto);
@@ -78,23 +81,34 @@ export const RegistroGastoModal: React.FC<RegistroGastoModalProps> = ({
       return;
     }
 
-    onSave(
-      {
-        safraId,
-        categoria,
-        descricao: descricao.trim() || undefined,
-        valor: valorNumerico,
-        data,
-        hora: hora || obterHoraAtual(),
-      },
-      gastoParaEditar?.id
-    );
+    setSalvando(true);
+    try {
+      await onSave(
+        {
+          safraId,
+          categoria,
+          descricao: descricao.trim() || undefined,
+          valor: valorNumerico,
+          data,
+          hora: hora || obterHoraAtual(),
+        },
+        gastoParaEditar?.id
+      );
 
-    setSucesso(true);
-    setTimeout(() => {
-      setSucesso(false);
-      onClose();
-    }, 1200);
+      setSucesso(true);
+      setTimeout(() => {
+        setSucesso(false);
+        onClose();
+      }, 900);
+    } catch (err) {
+      setErro(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível salvar o gasto agora. Confira sua internet e tente novamente.'
+      );
+    } finally {
+      setSalvando(false);
+    }
   };
 
   return (
@@ -253,11 +267,17 @@ export const RegistroGastoModal: React.FC<RegistroGastoModalProps> = ({
             <button
               id="btn-salvar-gasto"
               type="submit"
-              disabled={sucesso}
-              className="w-full py-4 px-4 bg-[#C86F42] hover:bg-[#C86F42]/90 active:scale-[0.99] text-[#F5F0E6] rounded-2xl font-bold text-lg shadow-md flex items-center justify-center gap-2.5 transition min-h-[56px]"
+              disabled={salvando || sucesso}
+              className="w-full py-4 px-4 bg-[#C86F42] hover:bg-[#C86F42]/90 disabled:opacity-60 active:scale-[0.99] text-[#F5F0E6] rounded-2xl font-bold text-lg shadow-md flex items-center justify-center gap-2.5 transition min-h-[56px]"
             >
-              <span className="text-xl">💾</span>
-              <span>{gastoParaEditar ? 'SALVAR ALTERAÇÕES' : 'SALVAR GASTO'}</span>
+              <span className="text-xl">{salvando ? '⏳' : '💾'}</span>
+              <span>
+                {salvando
+                  ? 'SALVANDO...'
+                  : gastoParaEditar
+                  ? 'SALVAR ALTERAÇÕES'
+                  : 'SALVAR GASTO'}
+              </span>
             </button>
           </div>
         </form>

@@ -63,10 +63,10 @@ export const SuporteModal: React.FC<SuporteModalProps> = ({
           <div className="p-4 bg-[#14251C] rounded-2xl border border-[#354A37] space-y-2">
             <div className="flex items-center gap-2 text-[#D9AD5B] font-bold text-base">
               <Wifi className="w-5 h-5 shrink-0" />
-              <span>Funciona sem internet na roça?</span>
+              <span>Preciso de internet para usar?</span>
             </div>
             <p className="text-sm sm:text-base text-[#D8CEB8] leading-relaxed">
-              Sim! Você só precisa de internet para entrar na primeira vez e confirmar seu acesso. Depois de liberado, pode usar normalmente no campo.
+              Sim. É preciso conexão com a internet para entrar na sua conta e salvar ou consultar seus dados na nuvem. Se ficar sem sinal, basta reconectar para continuar.
             </p>
           </div>
 

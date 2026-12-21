@@ -22,7 +22,7 @@ export const APP_COMMERCE_CONFIG = {
 const hasMetaEnv = typeof import.meta.env !== 'undefined';
 
 const firebaseConfig = resolveFirebaseConfig({
-  isDev: hasMetaEnv ? Boolean(import.meta.env.DEV) : true,
+  isDev: hasMetaEnv ? Boolean(import.meta.env.DEV) || import.meta.env.VITE_APP_ENV === 'preview' : true,
   env: {
     VITE_FIREBASE_API_KEY: hasMetaEnv ? import.meta.env.VITE_FIREBASE_API_KEY : undefined,
     VITE_FIREBASE_AUTH_DOMAIN: hasMetaEnv ? import.meta.env.VITE_FIREBASE_AUTH_DOMAIN : undefined,
